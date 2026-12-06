@@ -10,6 +10,7 @@ Everything here is a **single, self-contained HTML file**. There is no build ste
 - [The Woven Fate (the game)](#the-woven-fate)
 - [The Woven Fate: Dynamic](#the-woven-fate-dynamic)
 - [The Woven Fate: Storyteller](#the-woven-fate-storyteller)
+- [The Image Studio](#the-image-studio)
 - [The setup screen](#the-setup-screen)
 - [Rulebooks](#rulebooks)
 - [Lorebook format](#lorebook-format)
@@ -225,6 +226,39 @@ Rulebooks work as in the other games, as directions to the narrator that depend 
 | Saves | shared with the other games | **separate** (`woven_fate_story_save:`), so they don't appear in the other games' lists |
 
 Saves keep the point-of-view character, locks, settings, and the snapshot that makes Reroll and Undo work after reloading. API targets, theme, and lorebook/rulebook files are shared with the other games.
+
+## The Image Studio
+
+All three games have a **🎨 Studio** button in the header (and a small 🎨 under each narrator passage). The Studio is a side tool: it never changes the story. Nothing it makes goes into the history, the memory, the saves or the Reroll/Undo snapshot.
+
+### Drawing
+
+- **Start from** a passage (the latest, or any of the last fifteen), your character, a lore entry, or a blank box. The text is copied into **Scene**, where you can edit it.
+- **Write the prompt for me** makes one text call that turns the scene into an image prompt. It uses your character's description and any lore entries whose keys appear in the scene, so recurring characters look similar from one picture to the next. You can also write the **Image prompt** yourself, or leave it empty and let **Generate image** write it first.
+- A **style line** from the Settings tab is added to every prompt (for example "ink wash illustration, muted palette").
+- Pictures appear in a gallery for this session only. **Download** saves one as a file; on Chrome or Edge you can also pick a folder in Settings, and every new picture is written there too. Closing or reloading the page clears the gallery, so download what you want to keep. Each picture is one paid request, and nothing is drawn unless you click.
+
+### Image services
+
+The Studio reuses the key and URL of one of your API targets; only the model name differs (Settings tab).
+
+| Service | How it draws |
+|---|---|
+| Google Gemini | `generateContent` with an image model. The default is `gemini-3.1-flash-image`, and you can type any other image model. Needs a key with access to image models. |
+| OpenRouter | Chat completions with image output. Enter an image-capable model. |
+| OpenAI and OpenAI-compatible services | `/v1/images/generations`. Enter the model name. Model names change often, so none is assumed. |
+| Anthropic, Groq, Mistral, DeepSeek | Cannot draw. Pick a different image target. |
+
+The Settings tab also has an optional **image endpoint URL** override for proxies. Refusals and errors show a short note in the panel and never interrupt the story. The usual spacing and retry rules apply.
+
+### References: pictures as context
+
+Open the **References** tab, attach a picture, choose what it shows (location, character, event, object, other), and write a short note saying what matters ("the tavern layout, ignore the people"). **Describe it** sends the picture once to a vision model, which returns a name, a description and trigger words. **You review and edit these before anything is stored.** Then choose:
+
+- **Keep as lore** (the default). In Dynamic and Storyteller this becomes a lore entry (with an optional "always include" pin). In the base game it is added to the loaded lorebook, or to a new one called "My references".
+- **Next passage only.** The text is given to the model for the next passage (and for a reroll of it), then drops out. It is not saved with the story.
+
+The picture itself is downscaled for sending and then discarded; only your reviewed text is kept. Adding a reference never adds a turn to the story. The vision call uses the story's active target by default; the Settings tab lets you choose another target or model if yours cannot read images.
 
 ---
 
@@ -586,6 +620,7 @@ This mirrors the game:
 - Clearing site data for the page removes your keys and saves. Use **Export** on a save to keep a backup.
 - Individual saves are limited to roughly 4.8 MB.
 - The standard and Dynamic games use the same storage namespace (`woven_fate::`), so when they are served from the same browser origin they can see each other's saves and API targets. The Storyteller shares API targets and theme, but keeps its saves separate. Browsers treat `file://` pages differently, so if saves don't appear in the other version, use **Export** and **Import**.
+- The Studio sends your scene text, prompt, and any attached picture to the image or vision service you chose. Generated pictures are held in memory only and are not written to `localStorage` or saves; the Studio's settings (target, model, style line) are kept in `localStorage`.
 - The Editor stores only unsaved drafts and the theme in your browser; nothing is sent anywhere.
 - Setup files are plain JSON you save yourself. They contain your lorebook and rulebook text if you include them, but never API keys.
 

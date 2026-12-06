@@ -78,7 +78,6 @@ footer a { color: var(--textM); }
     <h1>The Woven Fate</h1>
     <p class="tagline">An AI-narrated, text-based RPG that runs entirely in your browser, plus the tools for preparing, editing, and testing the lorebooks and rulebooks that feed it.</p>
   </header>
-
 <p>Everything here is a <strong>single, self-contained HTML file</strong>. There is no build step, no server, and nothing to install. Download a file and open it in a modern browser. <code>index.html</code> is a start page that links to everything.</p>
 <h2 id="contents">Contents</h2>
 <ul>
@@ -86,6 +85,7 @@ footer a { color: var(--textM); }
 <li><a href="#the-woven-fate">The Woven Fate (the game)</a></li>
 <li><a href="#the-woven-fate-dynamic">The Woven Fate: Dynamic</a></li>
 <li><a href="#the-woven-fate-storyteller">The Woven Fate: Storyteller</a></li>
+<li><a href="#the-image-studio">The Image Studio</a></li>
 <li><a href="#the-setup-screen">The setup screen</a></li>
 <li><a href="#rulebooks">Rulebooks</a></li>
 <li><a href="#lorebook-format">Lorebook format</a></li>
@@ -415,6 +415,51 @@ footer a { color: var(--textM); }
 </tbody>
 </table>
 <p>Saves keep the point-of-view character, locks, settings, and the snapshot that makes Reroll and Undo work after reloading. API targets, theme, and lorebook/rulebook files are shared with the other games.</p>
+<h2 id="the-image-studio">The Image Studio</h2>
+<p>All three games have a <strong>🎨 Studio</strong> button in the header (and a small 🎨 under each narrator passage). The Studio is a side tool: it never changes the story. Nothing it makes goes into the history, the memory, the saves or the Reroll/Undo snapshot.</p>
+<h3 id="drawing">Drawing</h3>
+<ul>
+<li><strong>Start from</strong> a passage (the latest, or any of the last fifteen), your character, a lore entry, or a blank box. The text is copied into <strong>Scene</strong>, where you can edit it.</li>
+<li><strong>Write the prompt for me</strong> makes one text call that turns the scene into an image prompt. It uses your character's description and any lore entries whose keys appear in the scene, so recurring characters look similar from one picture to the next. You can also write the <strong>Image prompt</strong> yourself, or leave it empty and let <strong>Generate image</strong> write it first.</li>
+<li>A <strong>style line</strong> from the Settings tab is added to every prompt (for example "ink wash illustration, muted palette").</li>
+<li>Pictures appear in a gallery for this session only. <strong>Download</strong> saves one as a file; on Chrome or Edge you can also pick a folder in Settings, and every new picture is written there too. Closing or reloading the page clears the gallery, so download what you want to keep. Each picture is one paid request, and nothing is drawn unless you click.</li>
+</ul>
+<h3 id="image-services">Image services</h3>
+<p>The Studio reuses the key and URL of one of your API targets; only the model name differs (Settings tab).</p>
+<table>
+<thead>
+<tr>
+<th>Service</th>
+<th>How it draws</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Google Gemini</td>
+<td><code>generateContent</code> with an image model. The default is <code>gemini-3.1-flash-image</code>, and you can type any other image model. Needs a key with access to image models.</td>
+</tr>
+<tr>
+<td>OpenRouter</td>
+<td>Chat completions with image output. Enter an image-capable model.</td>
+</tr>
+<tr>
+<td>OpenAI and OpenAI-compatible services</td>
+<td><code>/v1/images/generations</code>. Enter the model name. Model names change often, so none is assumed.</td>
+</tr>
+<tr>
+<td>Anthropic, Groq, Mistral, DeepSeek</td>
+<td>Cannot draw. Pick a different image target.</td>
+</tr>
+</tbody>
+</table>
+<p>The Settings tab also has an optional <strong>image endpoint URL</strong> override for proxies. Refusals and errors show a short note in the panel and never interrupt the story. The usual spacing and retry rules apply.</p>
+<h3 id="references-pictures-as-context">References: pictures as context</h3>
+<p>Open the <strong>References</strong> tab, attach a picture, choose what it shows (location, character, event, object, other), and write a short note saying what matters ("the tavern layout, ignore the people"). <strong>Describe it</strong> sends the picture once to a vision model, which returns a name, a description and trigger words. <strong>You review and edit these before anything is stored.</strong> Then choose:</p>
+<ul>
+<li><strong>Keep as lore</strong> (the default). In Dynamic and Storyteller this becomes a lore entry (with an optional "always include" pin). In the base game it is added to the loaded lorebook, or to a new one called "My references".</li>
+<li><strong>Next passage only.</strong> The text is given to the model for the next passage (and for a reroll of it), then drops out. It is not saved with the story.</li>
+</ul>
+<p>The picture itself is downscaled for sending and then discarded; only your reviewed text is kept. Adding a reference never adds a turn to the story. The vision call uses the story's active target by default; the Settings tab lets you choose another target or model if yours cannot read images.</p>
 <hr />
 <h2 id="the-setup-screen">The setup screen</h2>
 <p><em>(both game files, version 6.0)</em></p>
@@ -855,12 +900,12 @@ footer a { color: var(--textM); }
 <li>Clearing site data for the page removes your keys and saves. Use <strong>Export</strong> on a save to keep a backup.</li>
 <li>Individual saves are limited to roughly 4.8 MB.</li>
 <li>The standard and Dynamic games use the same storage namespace (<code>woven_fate::</code>), so when they are served from the same browser origin they can see each other's saves and API targets. The Storyteller shares API targets and theme, but keeps its saves separate. Browsers treat <code>file://</code> pages differently, so if saves don't appear in the other version, use <strong>Export</strong> and <strong>Import</strong>.</li>
+<li>The Studio sends your scene text, prompt, and any attached picture to the image or vision service you chose. Generated pictures are held in memory only and are not written to <code>localStorage</code> or saves; the Studio's settings (target, model, style line) are kept in <code>localStorage</code>.</li>
 <li>The Editor stores only unsaved drafts and the theme in your browser; nothing is sent anywhere.</li>
 <li>Setup files are plain JSON you save yourself. They contain your lorebook and rulebook text if you include them, but never API keys.</li>
 </ul>
 <h2 id="requirements">Requirements</h2>
 <p>A current desktop or mobile browser (Chrome, Edge, Firefox, Safari) and, for the game, an API key or a reachable local model endpoint. The Editor, Converter, Test Editor, and Testbench need no API access and work offline.</p>
-
   <hr>
   <footer>
     <a href="index.html">&#8592; Back to index</a> &middot;

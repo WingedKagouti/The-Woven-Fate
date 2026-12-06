@@ -17,8 +17,18 @@
 
   #app { display:flex; flex-direction:column; height:100vh; background:var(--bg); color:var(--text); overflow:hidden; }
 
-  @media (max-width:560px){ .hdr > span{ letter-spacing:2px !important; font-size:12px !important; } }
   .hdr { padding:10px 16px; border-bottom:1px solid var(--bdr); background:var(--bgH); flex-shrink:0; display:flex; align-items:center; justify-content:space-between; }
+  /* header: wraps onto two lines on narrow screens instead of pushing buttons off-screen */
+  .hdr{flex-wrap:wrap;row-gap:6px;column-gap:8px}
+  .hdr > span{min-width:0}
+  .hdr > div:last-child{min-width:max-content}
+  @media (max-width:720px){
+    .hdr{padding:8px 12px}
+    .hdr > div:first-child{display:none}
+    .hdr > span{flex:1 1 100% !important;text-align:center;letter-spacing:3px !important;font-size:14px !important;line-height:1.3}
+    .hdr > div:last-child{flex:1 1 100% !important;justify-content:center !important;flex-wrap:wrap;min-width:0}
+  }
+  @media (max-width:420px){ .hdr > span{letter-spacing:2px !important;font-size:12px !important} }
   .sbar { display:flex; align-items:center; gap:8px; padding:6px 14px; border-bottom:1px solid var(--bdr); background:var(--bgS); flex-shrink:0; flex-wrap:wrap; row-gap:6px; }
 
   .smbtn { padding:5px 12px; border-radius:4px; font-size:12px; letter-spacing:0.5px; background:transparent; transition:all .2s; outline:none; white-space:nowrap; cursor:pointer; border:1px solid var(--bdrC); color:var(--acc); }
@@ -206,7 +216,7 @@ const CONTEXT_EVENTS_LIMIT=10, CONTEXT_ACTS_LIMIT=3;
 const SAVE_SIZE_LIMIT_BYTES=4800000;
 const BOOK_SUGGEST_ACTS=1, BOOK_SUGGEST_EVENTS=12;
 const AUTOSAVE_ID="autosave", AUTOSAVE_INTERVAL=5;
-const APP_VERSION="v1.0-storyteller";
+const APP_VERSION="v1.1-storyteller";
 
 const API_CONFIG = {
   defaultUrl: "https://api.anthropic.com/v1/messages",
@@ -5258,6 +5268,438 @@ function stSettingsHtml(){
   </div>`;
 }
 
+
+/* =====================================================================
+   STUDIO (v1) - a side tool, shared by all three games.
+   * Image Studio: draws pictures on request. Images never enter the story:
+     no history, no memory, no saves. They live in a session gallery and
+     leave only through Download (or an optional folder you pick).
+   * References: attach a picture + a note; a vision model describes it once,
+     you review the text, and it becomes lore (default) or a one-passage note.
+   ===================================================================== */
+(function(){
+"use strict";
+const CFG_KEY="woven_fate_studio_cfg";
+const DEF={imageTarget:"",imageModel:"",imageUrl:"",visionTarget:"",visionModel:"",style:""};
+let cfg=(function(){ try{ return Object.assign({},DEF,JSON.parse(window.localStorage.getItem(CFG_KEY)||"{}")); }catch(e){ return Object.assign({},DEF); } })();
+function saveCfg(){ try{ window.localStorage.setItem(CFG_KEY,JSON.stringify(cfg)); }catch(e){} }
+
+const STU={open:false,tab:"draw",src:"latest",scene:"",prompt:"",busy:null,msg:null,gallery:[],big:null,dir:null,
+  refImg:null,refType:"Location",refName:"",refNote:"",refKeys:"",refDesc:"",refMode:"keep",refPin:false,refBusy:false,refMsg:null,once:[],_id:0};
+const esc=s=>escapeHtml(String(s==null?"":s));
+const DYN=()=>typeof S.dynLore==="object"&&S.dynLore&&Array.isArray(S.dynLore.entries);
+
+/* ---------- targets ---------- */
+function pickTarget(kind){
+  const id=cfg[kind+"Target"]; const list=S.apiTargets||[];
+  let t=id&&list.find(x=>x.id===id); if(t) return t;
+  if(kind==="image"){
+    return list.find(x=>x.id===S.activeTargetId&&x.provider==="gemini")||list.find(x=>x.provider==="gemini")
+      ||list.find(x=>["openai","openrouter","xai","together"].includes(x.provider))||activeTarget();
+  }
+  return activeTarget();
+}
+function originOf(t){ try{ return new URL(t.url).origin; }catch(e){ throw new Error(`The URL of "${t.name}" isn't valid.`); } }
+
+/* ---------- network (same spacing queue + retries as the text calls) ---------- */
+async function stuFetch(target,pd,endpoint,headers,body){
+  let res,retried=0;
+  try{
+    res=await callViaApiQueue(target.id,apiGapMs(target,pd),async(markSent)=>{
+      const reqBody=JSON.stringify(body);
+      for(let attempt=0;;attempt++){
+        markSent();
+        const r=await fetch(endpoint,{method:"POST",headers,body:reqBody});
+        const maxTries=r.status===500?1:API_MAX_RETRIES;
+        if((API_RETRY_STATUSES.has(r.status)||r.status===500)&&attempt<maxTries){
+          try{ await r.text(); }catch(e2){}
+          const d=apiRetryDelayMs(r,attempt); retried++;
+          apiRetryNote(`"${target.name}" is busy (HTTP ${r.status}) — retrying in ${Math.ceil(d/1000)}s (${attempt+1}/${maxTries})…`);
+          await apiSleep(d); continue;
+        }
+        return r;
+      }
+    });
+  }catch(e){ apiRetryNote(""); throw new Error(`Network error — could not reach "${target.name}" (${e.message})`); }
+  apiRetryNote("");
+  let data; try{ data=await res.json(); }catch(e){ throw new Error(`Bad response from "${target.name}" (HTTP ${res.status})`); }
+  const err=pd.parseError(data);
+  if(err) throw new Error(`"${target.name}": ${err.message} [${err.type}]`);
+  if(!res.ok) throw new Error(`"${target.name}" returned HTTP ${res.status} with an unrecognised response.`);
+  return data;
+}
+
+/* ---------- image generation ---------- */
+function dataUrlParts(u){ const m=/^data:([^;,]+);base64,(.+)$/.exec(u||""); return m?{mime:m[1],b64:m[2]}:null; }
+async function genImage(prompt){
+  const target=pickTarget("image");
+  if(!target){ openSettingsModal(); throw new Error("Add an API target first (settings icon)."); }
+  const pd=PROVIDERS[target.provider]||PROVIDERS.anthropic;
+  let model=(cfg.imageModel||"").trim();
+  const headers={"Content-Type":"application/json"};
+  let endpoint,body,parse;
+  if(pd.id==="gemini"){
+    model=model||"gemini-3.1-flash-image";
+    if(target.key) headers["x-goog-api-key"]=target.key;
+    endpoint=cfg.imageUrl.trim()||`${originOf(target)}/v1beta/models/${model}:generateContent`;
+    body={contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{responseModalities:["TEXT","IMAGE"]}};
+    parse=(data)=>{
+      const cand=data.candidates&&data.candidates[0], parts=(cand&&cand.content&&cand.content.parts)||[];
+      let found=null;
+      for(const p of parts){ const d=p.inlineData||p.inline_data; if(d&&d.data&&!p.thought) found={mime:d.mimeType||d.mime_type||"image/png",b64:d.data}; }
+      if(found) return found;
+      const txt=parts.map(p=>p.text||"").join(" ").trim();
+      const why=(data.promptFeedback&&data.promptFeedback.blockReason)||(cand&&cand.finishReason)||"";
+      throw new Error("No image came back"+(why?` (${why})`:"")+(txt?`: "${txt.slice(0,240)}"`:"")+".");
+    };
+  }else if(pd.id==="anthropic"){
+    throw new Error("Anthropic models can't draw. In Studio settings, pick an image target on Gemini, OpenAI, OpenRouter or similar.");
+  }else if(pd.id==="openrouter"){
+    if(!model) throw new Error("Enter an image model in Studio settings (for example an image-capable model from OpenRouter).");
+    if(target.key) headers["Authorization"]=`Bearer ${target.key}`;
+    endpoint=cfg.imageUrl.trim()||`${originOf(target)}/api/v1/chat/completions`;
+    body={model,messages:[{role:"user",content:prompt}],modalities:["image","text"]};
+    parse=(data)=>{
+      const m=data.choices&&data.choices[0]&&data.choices[0].message, im=m&&m.images&&m.images[0];
+      const u=im&&(im.image_url&&im.image_url.url||im.url), p=dataUrlParts(u);
+      if(p) return p; if(u) return {url:u};
+      throw new Error("No image came back"+(m&&typeof m.content==="string"&&m.content?`: "${m.content.slice(0,240)}"`:"")+".");
+    };
+  }else if(["groq","mistral","deepseek"].includes(pd.id)){
+    throw new Error(`${pd.label} has no image endpoint here. Pick another image target in Studio settings.`);
+  }else{
+    if(!model) throw new Error("Enter an image model in Studio settings.");
+    if(target.key) headers["Authorization"]=`Bearer ${target.key}`;
+    endpoint=cfg.imageUrl.trim()||`${originOf(target)}/v1/images/generations`;
+    body={model,prompt,n:1};
+    parse=(data)=>{
+      const it=data.data&&data.data[0];
+      if(it&&it.b64_json) return {mime:"image/png",b64:it.b64_json};
+      if(it&&it.url) return {url:it.url};
+      throw new Error("No image came back.");
+    };
+  }
+  const data=await stuFetch(target,pd,endpoint,headers,body);
+  return parse(data);
+}
+function b64Blob(b64,mime){ const bin=atob(b64), u=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); return new Blob([u],{type:mime}); }
+function stamp(){ const d=new Date(),p=n=>String(n).padStart(2,"0"); return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; }
+function extOf(mime){ return /jpe?g/.test(mime)?"jpg":/webp/.test(mime)?"webp":"png"; }
+
+/* ---------- story text helpers ---------- */
+function passages(){
+  const out=[]; (S.msgs||[]).forEach((m,i)=>{ if(m&&m.type==="narrator"&&m.text) out.push({i,text:String(m.text)}); });
+  return out;
+}
+const clean=t=>{ try{ return typeof stripMarkup==="function"?stripMarkup(t):t; }catch(e){ return t; } };
+function entriesList(){ return DYN()?S.dynLore.entries:(S.lorebook&&S.lorebook.entries)||[]; }
+function sceneFor(src){
+  const ps=passages();
+  if(src==="latest") return ps.length?clean(ps[ps.length-1].text):"";
+  if(src==="char"){ const n=(typeof povName==="function"&&povName())||""; const d=(S.player&&S.player.desc)||""; return (n?n+": ":"")+d; }
+  if(src[0]==="p"){ const p=ps.find(x=>x.i===parseInt(src.slice(2),10)); return p?clean(p.text):""; }
+  if(src[0]==="e"){ const e=entriesList()[parseInt(src.slice(2),10)]; return e?`${e.name}: ${clean(e.content)}`:""; }
+  return "";
+}
+function contextFor(scene){
+  const parts=[];
+  const n=(typeof povName==="function"&&povName())||"", d=(S.player&&S.player.desc)||"";
+  if(d) parts.push(`${n||"Main character"}: ${d.slice(0,500)}`);
+  try{
+    if(DYN()&&typeof loreSelect==="function"){ const r=loreSelect(S.dynLore,scene,1400); if(r&&r.ctx) parts.push(r.ctx); }
+    else if(S.lorebook&&Array.isArray(S.lorebook.entries)&&typeof entryMatches==="function"){
+      const t=typeof loreNorm==="function"?loreNorm(scene):scene.toLowerCase();
+      const hit=S.lorebook.entries.filter(e=>entryMatches(e,t)).slice(0,6).map(e=>`[${e.name}] ${clean(e.content).slice(0,300)}`);
+      if(hit.length) parts.push(hit.join("\n"));
+    }
+  }catch(e){}
+  return parts.join("\n\n");
+}
+async function writePrompt(){
+  const scene=STU.scene.trim(); if(!scene) throw new Error("Add a scene first (choose a source or type one).");
+  const style=(cfg.style||"").trim();
+  const msg=`Write ONE image-generation prompt (under 110 words) that depicts a single clear moment from the scene below. Describe the setting, the characters present with their visible appearance, the action, lighting and composition. No text, captions or logos in the image. ${style?"Do not describe an art style; it is added separately.":"Choose an art style that suits the scene."}\n\nKnown details (use them so characters look consistent):\n${contextFor(scene)||"(none)"}\n\nScene:\n${scene.slice(0,4000)}`;
+  const t=await callClaude([{role:"user",content:msg}],"You write prompts for an image model. Output ONLY the prompt: one paragraph, no preface, no quotes, no markdown.",1500);
+  return t.replace(/^["'\s]+|["'\s]+$/g,"").replace(/\s*\n+\s*/g," ");
+}
+
+/* ---------- vision ---------- */
+async function visionDescribe(img,type,note,nameHint){
+  const target=pickTarget("vision");
+  if(!target){ openSettingsModal(); throw new Error("Add an API target first (settings icon)."); }
+  const pd=PROVIDERS[target.provider]||PROVIDERS.anthropic;
+  const model=(cfg.visionModel||"").trim()||(target.model||"").trim()||pd.defaultModel;
+  const instr=`This image is a reference for an interactive story. Kind of reference: ${type}.${nameHint?` Name: ${nameHint}.`:""}${note?` The user says what to focus on: "${note}". Describe only that and ignore the rest.`:""}\nWrite a concrete, factual description a storyteller can reuse (appearance, layout, notable details, mood), plain text, at most 600 characters. Do not invent backstory.\nReturn ONLY raw JSON: {"name":"short name","description":"...","keys":["3-6 lowercase trigger words or names"]}`;
+  const headers={"Content-Type":"application/json"}; let endpoint,body;
+  if(pd.id==="gemini"){
+    if(target.key) headers["x-goog-api-key"]=target.key;
+    endpoint=`${originOf(target)}/v1beta/models/${model}:generateContent`;
+    body={contents:[{role:"user",parts:[{text:instr},{inlineData:{mimeType:img.mime,data:img.b64}}]}],generationConfig:{maxOutputTokens:2000}};
+  }else{
+    endpoint=resolveEndpointUrl(target.url,pd,model);
+    const content=pd.id==="anthropic"
+      ?[{type:"image",source:{type:"base64",media_type:img.mime,data:img.b64}},{type:"text",text:instr}]
+      :[{type:"text",text:instr},{type:"image_url",image_url:{url:`data:${img.mime};base64,${img.b64}`}}];
+    const r=pd.buildRequest({apiKey:target.key,model,messages:[{role:"user",content}],system:"Respond ONLY with raw JSON, no markdown.",maxTokens:1200,url:endpoint});
+    Object.assign(headers,r.headers); body=r.body;
+  }
+  const data=await stuFetch(target,pd,endpoint,headers,body);
+  const text=pd.parseText(data);
+  if(typeof text!=="string"||!text.trim()) throw new Error(`"${target.name}" returned no text. Does model "${model}" accept images? Set a vision model in Studio settings.`);
+  let p=null; try{ p=(typeof parseJSON==="function"?parseJSON:(s,f)=>{ try{ return JSON.parse(s.replace(/^```(?:json)?|```$/g,"")); }catch(e){ return f; } })(text,null); }catch(e){}
+  if(!p||typeof p!=="object") p={name:"",description:text.trim(),keys:[]};
+  return {name:String(p.name||"").trim(),description:String(p.description||"").trim(),keys:(Array.isArray(p.keys)?p.keys:[]).map(k=>String(k).trim()).filter(Boolean).slice(0,8)};
+}
+function loadImage(file){
+  return new Promise((res,rej)=>{
+    const fr=new FileReader();
+    fr.onload=()=>{ const im=new Image();
+      im.onload=()=>{ const k=Math.min(1,1024/Math.max(im.naturalWidth,im.naturalHeight)), w=Math.max(1,Math.round(im.naturalWidth*k)), h=Math.max(1,Math.round(im.naturalHeight*k));
+        const c=document.createElement("canvas"); c.width=w; c.height=h; const x=c.getContext("2d"); x.fillStyle="#fff"; x.fillRect(0,0,w,h); x.drawImage(im,0,0,w,h);
+        const u=c.toDataURL("image/jpeg",0.85); res({mime:"image/jpeg",b64:u.split(",")[1],preview:u}); };
+      im.onerror=()=>rej(new Error("That file isn't an image the browser can read.")); im.src=fr.result; };
+    fr.onerror=()=>rej(new Error("Could not read that file.")); fr.readAsDataURL(file);
+  });
+}
+
+/* ---------- references -> context ---------- */
+function nNarr(){ return (S.msgs||[]).filter(m=>m&&m.type==="narrator").length; }
+function onceActive(r){ return r.seenN==null||nNarr()<=r.seenN; }
+function onceText(){
+  const n=nNarr(), out=[];
+  for(const r of STU.once){ if(r.seenN==null) r.seenN=n; if(n<=r.seenN) out.push(`[Reference: ${r.name}] ${clean(r.text)}`); }
+  return out.join("\n\n");
+}
+function addReference(){
+  const name=STU.refName.trim(), desc=STU.refDesc.trim();
+  if(!name||!desc) throw new Error("A reference needs a name and a description.");
+  const keys=STU.refKeys.split(",").map(k=>k.trim()).filter(Boolean); if(!keys.length) keys.push(name);
+  if(STU.refMode==="once"){ STU.once.push({id:++STU._id,name,text:desc.slice(0,1200),seenN:null}); return `"${name}" will be given to the model for your next passage only.`; }
+  if(DYN()){
+    const d=S.dynLore, max=typeof DYN_MAX_ENTRY==="number"?DYN_MAX_ENTRY:600, lim=typeof DYN_MAX_ENTRIES==="number"?DYN_MAX_ENTRIES:150;
+    const ex=d.entries.find(e=>String(e.name).toLowerCase()===name.toLowerCase()&&!e.locked);
+    if(ex){ ex.content=desc.slice(0,max); ex.keys=Array.from(new Set([...(ex.keys||[]),...keys])); if(STU.refPin) ex.pinned=true; }
+    else{ if(d.entries.length>=lim) throw new Error("The lorebook is full."); d.entries.push({name,keys,content:desc.slice(0,max),priority:2,turn:d.turn||0,pinned:!!STU.refPin}); }
+    try{ if(typeof persistSession==="function") persistSession(); if(typeof updateBooksUI==="function") updateBooksUI(); }catch(e){}
+    return `${ex?"Updated":"Added"} lore entry "${name}".`;
+  }
+  if(!S.lorebook) S.lorebook={name:"My references",description:"Added from the Studio.",character_budget:LORE_DEFAULT_BUDGET,file_budget:LORE_DEFAULT_BUDGET,entries:[]};
+  const lb=S.lorebook, ex=lb.entries.find(e=>String(e.name).toLowerCase()===name.toLowerCase());
+  if(ex){ ex.content=desc.slice(0,1200); ex.keys=Array.from(new Set([...ex.keys,...keys])); }
+  else lb.entries.push({name:name.slice(0,100),keys,content:desc.slice(0,1200),priority:2});
+  try{ if(typeof persistSession==="function") persistSession(); }catch(e){}
+  return `${ex?"Updated":"Added"} "${name}" in the lorebook${lb.name==="My references"?"":` "${lb.name}"`}.`;
+}
+
+/* ---------- panel ---------- */
+const CSS=`
+#stuRoot .stu-b{padding:6px 14px;background:transparent;border:1px solid var(--acc);border-radius:4px;color:var(--accHi);cursor:pointer;font-size:12px}
+#stuRoot .stu-b:disabled{opacity:.45;cursor:default}
+#stuRoot .stu-b.sub{border-color:var(--bdrM);color:var(--textM)}
+#stuRoot .stu-b.on{background:var(--pABg);}
+#stuRoot input,#stuRoot select,#stuRoot textarea{background:var(--iBg);border:1px solid var(--bdrM);border-radius:4px;color:var(--text);padding:6px 8px;font-size:12px;font-family:inherit;box-sizing:border-box;max-width:100%}
+#stuRoot textarea{width:100%;resize:vertical;line-height:1.5}
+#stuRoot label.l{display:block;font-size:10px;letter-spacing:1.5px;text-transform:uppercase;color:var(--textD);margin:12px 0 4px}
+#stuRoot .stu-card{border:1px solid var(--bdrC);border-radius:5px;padding:8px;background:var(--iBg)}
+#stuRoot .stu-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+#stuRoot .stu-grid img{width:100%;height:130px;object-fit:cover;border-radius:3px;cursor:zoom-in;display:block}
+.stu-ill{cursor:pointer;opacity:.35;font-size:12px;background:none;border:none;color:var(--textD);padding:2px 6px}
+.stu-ill:hover{opacity:1}
+`;
+function selOpts(list,cur,first){ return `<option value="">${esc(first)}</option>`+list.map(t=>`<option value="${esc(t.id)}"${t.id===cur?" selected":""}>${esc(t.name)} (${esc((PROVIDERS[t.provider]||{}).label||t.provider).split(" (")[0]})</option>`).join(""); }
+function tabsHtml(){ return ["draw:Draw","refs:References","set:Settings"].map(x=>{ const [k,l]=x.split(":"); return `<button class="stu-b${STU.tab===k?" on":" sub"}" data-stu="tab" data-v="${k}">${l}</button>`; }).join(""); }
+function drawHtml(){
+  const ps=passages().slice(-15).reverse();
+  const ents=entriesList();
+  const src=`<select data-stu-f="src" style="width:100%"><option value="latest"${STU.src==="latest"?" selected":""}>Latest passage</option>
+    <option value="char"${STU.src==="char"?" selected":""}>My character</option>
+    ${ps.length?`<optgroup label="Earlier passages">${ps.map(p=>`<option value="p:${p.i}"${STU.src==="p:"+p.i?" selected":""}>${esc(clean(p.text).replace(/\s+/g," ").slice(0,60))}…</option>`).join("")}</optgroup>`:""}
+    ${ents.length?`<optgroup label="Lore entries">${ents.slice(0,80).map((e,i)=>`<option value="e:${i}"${STU.src==="e:"+i?" selected":""}>${esc(e.name)}</option>`).join("")}</optgroup>`:""}
+    <option value="blank"${STU.src==="blank"?" selected":""}>Blank (write my own)</option></select>`;
+  const b=STU.busy;
+  const gal=STU.gallery.length?`<div class="stu-grid">${STU.gallery.map(g=>`<div class="stu-card">
+      <img src="${esc(g.url)}" data-stu="big" data-id="${g.id}" title="${esc(g.prompt)}" alt="Generated image"/>
+      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px">
+        <button class="stu-b" data-stu="dl" data-id="${g.id}" style="padding:3px 8px;font-size:11px">Download</button>
+        <button class="stu-b sub" data-stu="reuse" data-id="${g.id}" style="padding:3px 8px;font-size:11px" title="Put this prompt back in the box">Prompt</button>
+        <button class="stu-b sub" data-stu="del" data-id="${g.id}" style="padding:3px 8px;font-size:11px">×</button></div></div>`).join("")}</div>`
+    :`<div style="font-size:11px;color:var(--textD)">Nothing drawn yet. Images stay in this tab until you download them; they are never added to the story or to saves.</div>`;
+  return `<label class="l" style="margin-top:0">Start from</label>${src}
+    <label class="l">Scene <span style="text-transform:none;letter-spacing:0">(what to depict – editable)</span></label>
+    <textarea data-stu-f="scene" rows="4" placeholder="A moment, place or character to draw…">${esc(STU.scene)}</textarea>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px"><button class="stu-b sub" data-stu="write" ${b?"disabled":""}>Write the prompt for me</button><span style="font-size:10px;color:var(--textD)">one text call; uses your character and matching lore for consistent looks</span></div>
+    <label class="l">Image prompt</label>
+    <textarea data-stu-f="prompt" rows="5" placeholder="Leave empty and I'll write it from the scene.">${esc(STU.prompt)}</textarea>
+    ${cfg.style.trim()?`<div style="font-size:10px;color:var(--textD);margin-top:4px">Style line (added automatically): ${esc(cfg.style)}</div>`:`<div style="font-size:10px;color:var(--textD);margin-top:4px">No style line set – add one in Settings for a consistent look.</div>`}
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px"><button class="stu-b" data-stu="gen" ${b?"disabled":""}>${b?esc(b):"Generate image"}</button>
+      <span style="font-size:10px;color:var(--textD)">Each image is one paid request.</span></div>
+    ${STU.msg?`<div style="font-size:12px;margin-top:8px;color:${STU.msg.bad?"var(--delClr)":"var(--accHi)"}">${esc(STU.msg.text)}</div>`:""}
+    <label class="l">This session's images${STU.dir?` · saving to folder "${esc(STU.dir.name)}"`:""}</label>${gal}`;
+}
+function refsHtml(){
+  const pv=STU.refImg?`<img src="${esc(STU.refImg.preview)}" style="max-height:110px;max-width:100%;border-radius:4px;display:block;margin-bottom:6px" alt="Reference preview"/>`:"";
+  const reviewed=STU.refDesc||STU.refName;
+  const once=STU.once.length?`<label class="l">Next-passage-only references</label>${STU.once.map(r=>`<div class="stu-card" style="display:flex;gap:8px;align-items:flex-start;margin-bottom:6px"><div style="flex:1;font-size:12px"><b>${esc(r.name)}</b> <span style="font-size:10px;color:var(--textD)">${onceActive(r)?(r.seenN==null?"waiting for the next passage":"used for this passage"):"used"}</span><div style="color:var(--textM);margin-top:2px">${esc(r.text.slice(0,200))}</div></div><button class="stu-b sub" data-stu="onceDel" data-id="${r.id}" style="padding:3px 8px;font-size:11px">Remove</button></div>`).join("")}`:"";
+  return `<div style="font-size:11px;color:var(--textD);margin-bottom:8px">Attach a picture and say what matters in it. A vision model describes it once; you review the text. The picture itself is not stored or sent again – only your reviewed description is. This never advances the story.</div>
+    <input type="file" id="stuRefFile" accept="image/*" style="max-width:100%"/>
+    ${pv}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <label style="font-size:11px;color:var(--textD)">Type<br><select data-stu-f="refType">${["Location","Character","Event","Object","Other"].map(t=>`<option${STU.refType===t?" selected":""}>${t}</option>`).join("")}</select></label>
+      ${reviewed?"":`<label style="font-size:11px;color:var(--textD);flex:1;min-width:140px">Name (optional)<br><input data-stu-f="refName" value="${esc(STU.refName)}" style="width:100%" placeholder="e.g. The Gilded Stag"/></label>`}</div>
+    <label class="l">Note – what should the model pay attention to?</label>
+    <textarea data-stu-f="refNote" rows="2" placeholder="e.g. the tavern layout, ignore the people / her scar and the green coat">${esc(STU.refNote)}</textarea>
+    <div style="margin-top:8px"><button class="stu-b" data-stu="describe" ${STU.refBusy||!STU.refImg?"disabled":""}>${STU.refBusy?"Describing…":"Describe it"}</button></div>
+    ${reviewed?`<label class="l">Review – edit before it is stored</label>
+      <label style="font-size:11px;color:var(--textD)">Name<br><input data-stu-f="refName" value="${esc(STU.refName)}" style="width:100%"/></label>
+      <label style="font-size:11px;color:var(--textD);display:block;margin-top:6px">Trigger words (comma separated)<br><input data-stu-f="refKeys" value="${esc(STU.refKeys)}" style="width:100%"/></label>
+      <textarea data-stu-f="refDesc" rows="5" style="margin-top:6px">${esc(STU.refDesc)}</textarea>
+      <div style="font-size:11px;margin-top:6px;display:flex;gap:14px;flex-wrap:wrap;align-items:center">
+        <label><input type="radio" name="stuMode" data-stu-f="refMode" value="keep" ${STU.refMode==="keep"?"checked":""}/> Keep as lore</label>
+        <label><input type="radio" name="stuMode" data-stu-f="refMode" value="once" ${STU.refMode==="once"?"checked":""}/> Next passage only</label>
+        ${STU.refMode==="keep"&&DYN()?`<label><input type="checkbox" data-stu-f="refPin" ${STU.refPin?"checked":""}/> Always include (pinned)</label>`:""}</div>
+      <div style="margin-top:8px"><button class="stu-b" data-stu="addRef">Add reference</button></div>`:""}
+    ${STU.refMsg?`<div style="font-size:12px;margin-top:8px;color:${STU.refMsg.bad?"var(--delClr)":"var(--accHi)"}">${esc(STU.refMsg.text)}</div>`:""}
+    ${once}`;
+}
+function setHtml(){
+  const list=S.apiTargets||[], it=pickTarget("image"), vt=pickTarget("vision");
+  return `<div style="font-size:11px;color:var(--textD);margin-bottom:6px">Drawing and picture-reading reuse the key and URL of an API target; only the model differs. Settings are kept in this browser.</div>
+    <label class="l">Image target</label><select data-stu-f="imageTarget" style="width:100%">${selOpts(list,cfg.imageTarget,"Automatic (first Gemini target)")}</select>
+    <div style="font-size:10px;color:var(--textD);margin-top:3px">Using: ${esc(it?it.name:"none")}</div>
+    <label class="l">Image model</label><input data-stu-f="imageModel" value="${esc(cfg.imageModel)}" style="width:100%" placeholder="${it&&it.provider==="gemini"?"gemini-3.1-flash-image (default)":"model name"}"/>
+    <label class="l">Image endpoint URL (optional override)</label><input data-stu-f="imageUrl" value="${esc(cfg.imageUrl)}" style="width:100%" placeholder="leave empty to derive it from the target"/>
+    <label class="l">Vision target (for references)</label><select data-stu-f="visionTarget" style="width:100%">${selOpts(list,cfg.visionTarget,"Same as the story's active target")}</select>
+    <div style="font-size:10px;color:var(--textD);margin-top:3px">Using: ${esc(vt?vt.name:"none")}</div>
+    <label class="l">Vision model (optional)</label><input data-stu-f="visionModel" value="${esc(cfg.visionModel)}" style="width:100%" placeholder="empty = the target's own model"/>
+    <label class="l">Style line (added to every image prompt)</label><input data-stu-f="style" value="${esc(cfg.style)}" style="width:100%" placeholder="e.g. ink wash illustration, muted palette, soft light"/>
+    <label class="l">Save to a folder</label>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="stu-b sub" data-stu="dir">${STU.dir?"Change folder…":"Choose folder…"}</button>
+      <span style="font-size:11px;color:var(--textD)">${typeof window.showDirectoryPicker==="function"?(STU.dir?`New images are also written to "${esc(STU.dir.name)}".`:"Optional. New images are written there automatically (this session)."):"Not supported by this browser – use Download."}</span></div>`;
+}
+function render(){
+  let el=document.getElementById("stuRoot");
+  if(!STU.open){ if(el) el.remove(); return; }
+  if(!el){ el=document.createElement("div"); el.id="stuRoot"; document.body.appendChild(el); }
+  const old=el.querySelector("[data-stu-scroll]"), top=old?old.scrollTop:0;
+  const body=STU.tab==="refs"?refsHtml():STU.tab==="set"?setHtml():drawHtml();
+  const big=STU.big&&STU.gallery.find(g=>g.id===STU.big);
+  el.innerHTML=`<style>${CSS}</style><div data-stu="bg" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:1100;display:flex;align-items:center;justify-content:center;padding:12px">
+    <div style="background:var(--bgCard);border:1px solid var(--bdrM);border-radius:8px;max-width:640px;width:100%;color:var(--text);max-height:94vh;display:flex;flex-direction:column">
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:12px 16px 8px;border-bottom:1px solid var(--bdr)">
+        <span style="font-size:12px;letter-spacing:2px;text-transform:uppercase;color:var(--acc);margin-right:6px">🎨 Studio</span>${tabsHtml()}
+        <button class="stu-b sub" data-stu="close" style="margin-left:auto">Close</button></div>
+      <div data-stu-scroll style="padding:4px 16px 16px;overflow:auto">${body}</div></div></div>
+    ${big?`<div data-stu="unbig" style="position:fixed;inset:0;background:rgba(0,0,0,0.88);z-index:1200;display:flex;align-items:center;justify-content:center;padding:12px;cursor:zoom-out"><img src="${esc(big.url)}" style="max-width:100%;max-height:100%;border-radius:4px" alt="Generated image"/></div>`:""}`;
+  const nw=el.querySelector("[data-stu-scroll]"); if(nw) nw.scrollTop=top;
+}
+function say(text,bad){ STU.msg={text,bad:!!bad}; }
+async function doWrite(){
+  if(STU.busy) return; STU.msg=null; STU.busy="Writing…"; render();
+  try{ STU.prompt=await writePrompt(); }catch(e){ say(e.message,true); }
+  STU.busy=null; render();
+}
+async function doGen(){
+  if(STU.busy) return; STU.msg=null;
+  try{
+    let p=STU.prompt.trim();
+    if(!p){ if(!STU.scene.trim()) throw new Error("Add a scene or write a prompt first."); STU.busy="Writing prompt…"; render(); p=await writePrompt(); STU.prompt=p; }
+    STU.busy="Drawing…"; render();
+    const style=(cfg.style||"").trim(), full=style?`${p}\n\nStyle: ${style}`:p;
+    const r=await genImage(full);
+    const id=++STU._id; let url,blob=null,mime=r.mime||"image/png";
+    if(r.b64){ blob=b64Blob(r.b64,mime); url=URL.createObjectURL(blob); } else url=r.url;
+    STU.gallery.unshift({id,url,blob,mime,prompt:full,remote:!blob});
+    while(STU.gallery.length>12){ const o=STU.gallery.pop(); if(o.blob) URL.revokeObjectURL(o.url); }
+    say("Done."+(STU.dir&&blob?"":""));
+    if(STU.dir&&blob){ try{ const fh=await STU.dir.getFileHandle(`woven-fate-${stamp()}-${id}.${extOf(mime)}`,{create:true}); const w=await fh.createWritable(); await w.write(blob); await w.close(); say(`Done – also saved to "${STU.dir.name}".`); }catch(e){ say("Drawn, but saving to the folder failed: "+e.message,true); } }
+  }catch(e){ say(e.message,true); }
+  STU.busy=null; render();
+}
+function download(g){
+  if(g.remote){ window.open(g.url,"_blank","noopener"); return; }
+  const a=document.createElement("a"); a.href=g.url; a.download=`woven-fate-${stamp()}.${extOf(g.mime)}`; document.body.appendChild(a); a.click(); a.remove();
+}
+function openStudio(src){
+  STU.open=true; STU.tab="draw";
+  if(src){ STU.src=src; STU.scene=sceneFor(src); STU.prompt=""; }
+  else if(!STU.scene.trim()&&STU.src!=="blank"){ STU.scene=sceneFor(STU.src); }
+  render();
+}
+window.openStudio=openStudio;
+
+document.addEventListener("click",async e=>{
+  const el=e.target.closest&&e.target.closest("[data-stu]"); if(!el) return;
+  const a=el.dataset.stu, id=parseInt(el.dataset.id,10);
+  if(a==="bg"){ if(e.target===el){ STU.open=false; render(); } return; }
+  if(a==="unbig"){ STU.big=null; render(); return; }
+  switch(a){
+    case "open": openStudio(); break;
+    case "ill": openStudio("p:"+el.dataset.i); break;
+    case "close": STU.open=false; render(); break;
+    case "tab": STU.tab=el.dataset.v; render(); break;
+    case "write": doWrite(); break;
+    case "gen": doGen(); break;
+    case "big": STU.big=id; render(); break;
+    case "dl": { const g=STU.gallery.find(x=>x.id===id); if(g) download(g); break; }
+    case "reuse": { const g=STU.gallery.find(x=>x.id===id); if(g){ STU.prompt=g.prompt.replace(/\n\nStyle: [\s\S]*$/,""); render(); } break; }
+    case "del": { const i=STU.gallery.findIndex(x=>x.id===id); if(i>=0){ const o=STU.gallery.splice(i,1)[0]; if(o.blob) URL.revokeObjectURL(o.url); } render(); break; }
+    case "dir": if(typeof window.showDirectoryPicker==="function"){ try{ STU.dir=await window.showDirectoryPicker({mode:"readwrite"}); }catch(err){} render(); } break;
+    case "onceDel": STU.once=STU.once.filter(r=>r.id!==id); render(); break;
+    case "describe": {
+      if(!STU.refImg||STU.refBusy) break; STU.refBusy=true; STU.refMsg=null; render();
+      try{ const r=await visionDescribe(STU.refImg,STU.refType,STU.refNote.trim(),STU.refName.trim());
+        if(!STU.refName.trim()) STU.refName=r.name; STU.refDesc=r.description; STU.refKeys=r.keys.join(", ")||STU.refName;
+        STU.refMsg={text:"Review the description, then add it."}; }
+      catch(err){ STU.refMsg={text:err.message,bad:true}; }
+      STU.refBusy=false; render(); break; }
+    case "addRef": {
+      try{ const m=addReference(); STU.refMsg={text:m};
+        Object.assign(STU,{refImg:null,refName:"",refNote:"",refKeys:"",refDesc:"",refPin:false}); }
+      catch(err){ STU.refMsg={text:err.message,bad:true}; }
+      render(); break; }
+  }
+});
+document.addEventListener("change",async e=>{
+  const t=e.target; if(!t.closest||!t.closest("#stuRoot")) return;
+  if(t.id==="stuRefFile"){ const f=t.files&&t.files[0]; if(!f) return;
+    try{ STU.refImg=await loadImage(f); STU.refMsg=null; }catch(err){ STU.refImg=null; STU.refMsg={text:err.message,bad:true}; }
+    render(); return; }
+  const f=t.dataset&&t.dataset.stuF; if(!f) return;
+  if(f==="src"){ STU.src=t.value; STU.scene=sceneFor(t.value); STU.prompt=""; render(); return; }
+  if(f==="refMode"){ STU.refMode=t.value; render(); return; }
+  if(f==="refPin"){ STU.refPin=t.checked; return; }
+  if(f in DEF){ cfg[f]=t.value; saveCfg(); render(); return; }
+  if(f==="refType"){ STU.refType=t.value; }
+});
+document.addEventListener("input",e=>{
+  const t=e.target; if(!t.closest||!t.closest("#stuRoot")) return;
+  const f=t.dataset&&t.dataset.stuF; if(!f||f==="src"||f==="refMode"||f==="refPin") return;
+  if(f in DEF){ cfg[f]=t.value; saveCfg(); return; }
+  if(f in STU) STU[f]=t.value;
+});
+document.addEventListener("keydown",e=>{ if(e.key==="Escape"&&STU.open){ if(STU.big){ STU.big=null; } else STU.open=false; render(); } });
+
+/* ---------- hooks into the game (additive wrappers) ---------- */
+const _hb=headerBarHtml;
+headerBarHtml=function(x){
+  const h=_hb(x), tag='<button class="toggle-theme-btn" data-act="openLorebook"';
+  return h.includes(tag)?h.replace(tag,'<button class="toggle-theme-btn" data-stu="open" title="Image Studio – draw pictures and add picture references">🎨</button>\n      '+tag):h;
+};
+const _rm=renderOneMessageHtml;
+renderOneMessageHtml=function(msg,i){
+  const h=_rm(msg,i);
+  if(msg&&msg.type==="narrator"&&typeof h==="string"&&h.endsWith("</div>"))
+    return h.slice(0,-6)+`<div style="text-align:right;line-height:1"><button class="stu-ill" data-stu="ill" data-i="${i}" title="Illustrate this passage (opens the Studio; nothing is added to the story)">🎨</button></div></div>`;
+  return h;
+};
+if(typeof buildDynContext==="function"){
+  const _bd=buildDynContext;
+  buildDynContext=function(x){ const o=onceText(), b=_bd(x); return o?[b,o].filter(Boolean).join("\n\n"):b; };
+}else{
+  const _bl=buildLoreContext;
+  buildLoreContext=function(x){ const o=onceText(), b=_bl(x); return o?[b,o].filter(Boolean).join("\n\n"):b; };
+}
+})();
 </script>
 </body>
 </html>
