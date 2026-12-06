@@ -85,6 +85,7 @@ footer a { color: var(--textM); }
 <li><a href="#whats-in-the-box">What's in the box</a></li>
 <li><a href="#the-woven-fate">The Woven Fate (the game)</a></li>
 <li><a href="#the-woven-fate-dynamic">The Woven Fate: Dynamic</a></li>
+<li><a href="#the-woven-fate-storyteller">The Woven Fate: Storyteller</a></li>
 <li><a href="#the-setup-screen">The setup screen</a></li>
 <li><a href="#rulebooks">Rulebooks</a></li>
 <li><a href="#lorebook-format">Lorebook format</a></li>
@@ -115,6 +116,10 @@ footer a { color: var(--textM); }
 <tr>
 <td><code>The Woven Fate Dynamic.html</code></td>
 <td>The same game, with the journal replaced by a <strong>dynamic lorebook</strong> the AI writes and maintains as you play.</td>
+</tr>
+<tr>
+<td><code>The Woven Fate Storyteller.html</code></td>
+<td>A <strong>director's chair</strong> edition of the Dynamic game: no challenges, items, or quests. You write short notes, the AI writes passages about a point-of-view character, and everything can be rerolled or edited.</td>
 </tr>
 <tr>
 <td><code>Woven Fate Editor.html</code></td>
@@ -180,7 +185,7 @@ footer a { color: var(--textM); }
 <li><strong>Write test scenes</strong> in the Test Editor: short passages that should trigger particular entries.</li>
 <li><strong>Test</strong> the lorebook against those scenes in the Testbench to see which entries fire and which get squeezed out by the budget.</li>
 <li><strong>Preview</strong> a rulebook in the Editor's Preview &amp; test page to check its levels and what the narrator will be told.</li>
-<li><strong>Play</strong> it in The Woven Fate (or the Dynamic variant).</li>
+<li><strong>Play</strong> it in The Woven Fate (or the Dynamic or Storyteller variant).</li>
 </ol>
 <hr />
 <h2 id="the-woven-fate">The Woven Fate</h2>
@@ -336,6 +341,74 @@ footer a { color: var(--textM); }
 </ul>
 <p>Pick Dynamic for long campaigns where continuity matters. Pick the standard version for cheaper, simpler sessions.</p>
 <hr />
+<h2 id="the-woven-fate-storyteller">The Woven Fate: Storyteller</h2>
+<p><em>(<code>The Woven Fate Storyteller.html</code>)</em></p>
+<p>The Dynamic engine, turned around: instead of playing a character, you <strong>direct</strong> a story. There are no challenge buttons, items, quests, or suggestions. The AI writes passages about a <strong>point-of-view character</strong>, and you steer, correct, and curate.</p>
+<h3 id="writing">Writing</h3>
+<ul>
+<li><strong>Happens</strong> notes say what occurs next ("Mira finds the letter and hides it"). The narrator works them in as events.</li>
+<li><strong>Steer</strong> notes say how to write the next passage ("slower, more dread, stay inside her head"). They are never treated as events.</li>
+<li><strong>Continue ⟳</strong> (or an empty box) lets the story run on by itself.</li>
+<li><strong>Length</strong> (Short ≈150 words, Medium ≈350, Long ≈700, Chapter ≈1,200), <strong>Person</strong> (third, first, or second), and <strong>Memory</strong> update frequency can be changed at any time, from the bar above the input box.</li>
+</ul>
+<h3 id="the-point-of-view-character">The point-of-view character</h3>
+<p>The character you describe in the setup (with an optional gender) is the character the story follows. If you leave it empty, the storyteller invents one that fits the setting, mood, lore, and any greeting you wrote. <strong>✦ Generate setup</strong> fills the field for you when it is empty, so you can edit it before beginning. The character's name also stands in for <code>{{user}}</code> in rulebook notes, and a locked memory entry for them is created at the start.</p>
+<h3 id="reroll-undo-and-editing">Reroll, undo, and editing</h3>
+<ul>
+<li><strong>⟳ Reroll</strong> (under the latest passage) discards it and writes it again from the same note. It also rewinds the story memory and rulebook state to just before that passage, so nothing from the discarded version leaks into later passages.</li>
+<li><strong>↶ Undo</strong> removes the latest passage and puts your note back in the box.</li>
+<li><strong>✎ Edit</strong> (under any passage) opens it for editing in place. Saving also corrects what the narrator sees in its context window. Because the story memory may now disagree with your text, a notice offers <strong>Re-sync memory</strong>, which asks the AI to correct anything that contradicts your edit.</li>
+<li>Reroll and Undo are available only for the most recent passage. If you edited the memory since, you are asked before it is rewound.</li>
+</ul>
+<h3 id="the-memory-editor">The memory editor</h3>
+<p><strong>Memory</strong> (in the bar above the story) opens everything the narrator remembers, all editable: the point-of-view character, the starting lore, the story-so-far summary, and every dynamic entry (name, trigger words, content, importance). Click an entry's name to open or close it. You can add or delete entries, and <strong>Lock</strong> an entry (or the summary) so memory updates never rewrite it. Entries you add by hand are locked automatically. <strong>Update memory now</strong> runs an update on demand.</p>
+<p>Memory update frequency is a setting: after every passage (default), every 2, 3, or 5 passages (several passages are summarised in one call), or manual only. A failed update is retried with the next one.</p>
+<h3 id="rulebooks">Rulebooks</h3>
+<p>Rulebooks work as in the other games, as directions to the narrator that depend on state: the passage of time, a mood meter, things that happen at a threshold. They are <strong>optional</strong> here: no rulebook is loaded by default, and the Rulebook dialog has a <strong>Remove</strong> button. The rulebook reads your note (for keyword and AI rules) and the previous passage.</p>
+<h3 id="differences-from-the-other-games">Differences from the other games</h3>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Dynamic</th>
+<th>Storyteller</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>You are</td>
+<td>the player character</td>
+<td>the director</td>
+</tr>
+<tr>
+<td>Challenge buttons, items, quests, journal</td>
+<td>yes</td>
+<td>no</td>
+</tr>
+<tr>
+<td>Extra AI calls per turn</td>
+<td>judge + state extraction + memory</td>
+<td>memory only (adjustable)</td>
+</tr>
+<tr>
+<td>Memory</td>
+<td>summary ≤1,500 chars; entries ≤600</td>
+<td>summary ≤4,000 chars; entries ≤800; budget 6,000</td>
+</tr>
+<tr>
+<td>Default rulebook</td>
+<td>built-in Health &amp; Fatigue</td>
+<td>none</td>
+</tr>
+<tr>
+<td>Saves</td>
+<td>shared with the other games</td>
+<td><strong>separate</strong> (<code>woven_fate_story_save:</code>), so they don't appear in the other games' lists</td>
+</tr>
+</tbody>
+</table>
+<p>Saves keep the point-of-view character, locks, settings, and the snapshot that makes Reroll and Undo work after reloading. API targets, theme, and lorebook/rulebook files are shared with the other games.</p>
+<hr />
 <h2 id="the-setup-screen">The setup screen</h2>
 <p><em>(both game files, version 6.0)</em></p>
 <p>Everything you choose before the first scene can be tuned, generated, saved, and shared.</p>
@@ -359,7 +432,7 @@ footer a { color: var(--textM); }
 <p><strong>Export setup</strong> saves a <code>.setup.json</code> file (schema <code>woven-setup/v1</code>) with the mood, setting, and plot engine (including custom text), the character's gender and description, the opening hint, the greeting, the starting lore, and, if you tick the boxes, the loaded <strong>lorebook</strong> and the <strong>rulebook</strong> (only if it came from a file; the built-in one isn't included), plus the rulebook's character name. API targets and keys are never included.</p>
 <p><strong>Import setup…</strong> loads such a file into the setup screen. If it contains a lorebook or rulebook and you already have one loaded, you are asked whether to replace it; choosing Cancel keeps yours and imports the rest. The file is checked like other loaded files: oversized files are refused, unusable parts are skipped with a note, and text is cleaned and length-limited. A file that is actually a lorebook, rulebook, or saved tale is recognised and you're told where to load it instead. The <a href="#woven-fate-editor">Woven Fate Editor</a> doesn't edit setup files, but it can edit the lorebook and rulebook inside one once you export them from the game or open them separately.</p>
 <hr />
-<h2 id="rulebooks">Rulebooks</h2>
+<h2 id="rulebooks_1">Rulebooks</h2>
 <p>A <strong>rulebook</strong> is a set of <strong>meters</strong> that track things about the story, plus rules for how they change and what the narrator is told at each level. It replaces the old fixed "conditions" list. One rulebook is active at a time. You can edit one in the <a href="#woven-fate-editor">Woven Fate Editor</a>.</p>
 <h3 id="loading-a-rulebook">Loading a rulebook</h3>
 <p>Open <strong>Rulebook → Load / manage</strong> on the setup screen, or <strong>⚙ Settings → Rulebook</strong> during play. Choose <strong>Load rulebook…</strong> and pick a <code>.json</code> file. The game checks it against the schema and tells you what is wrong if it is refused. <strong>Use built-in</strong> returns to <em>Health &amp; Fatigue</em> (a Health pip meter and a Fatigue bar).</p>
@@ -774,7 +847,7 @@ footer a { color: var(--textM); }
 <li>Your lorebooks, rulebooks, starting lore, custom setup text, and story text <em>are</em> sent to that service as part of prompts. Rulebooks with AI checks send a short extra request after each message.</li>
 <li>Clearing site data for the page removes your keys and saves. Use <strong>Export</strong> on a save to keep a backup.</li>
 <li>Individual saves are limited to roughly 4.8 MB.</li>
-<li>Both game files use the same storage namespace (<code>woven_fate::</code>), so when they are served from the same browser origin they can see each other's saves and API targets. Browsers treat <code>file://</code> pages differently, so if saves don't appear in the other version, use <strong>Export</strong> and <strong>Import</strong>.</li>
+<li>The standard and Dynamic games use the same storage namespace (<code>woven_fate::</code>), so when they are served from the same browser origin they can see each other's saves and API targets. The Storyteller shares API targets and theme, but keeps its saves separate. Browsers treat <code>file://</code> pages differently, so if saves don't appear in the other version, use <strong>Export</strong> and <strong>Import</strong>.</li>
 <li>The Editor stores only unsaved drafts and the theme in your browser; nothing is sent anywhere.</li>
 <li>Setup files are plain JSON you save yourself. They contain your lorebook and rulebook text if you include them, but never API keys.</li>
 </ul>

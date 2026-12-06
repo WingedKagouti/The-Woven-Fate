@@ -9,6 +9,7 @@ Everything here is a **single, self-contained HTML file**. There is no build ste
 - [What's in the box](#whats-in-the-box)
 - [The Woven Fate (the game)](#the-woven-fate)
 - [The Woven Fate: Dynamic](#the-woven-fate-dynamic)
+- [The Woven Fate: Storyteller](#the-woven-fate-storyteller)
 - [The setup screen](#the-setup-screen)
 - [Rulebooks](#rulebooks)
 - [Lorebook format](#lorebook-format)
@@ -26,6 +27,7 @@ Everything here is a **single, self-contained HTML file**. There is no build ste
 | `index.html` | Start page linking to every tool and to this README. |
 | `The Woven Fate.html` | The game. Story memory is a running journal and chapter "books". |
 | `The Woven Fate Dynamic.html` | The same game, with the journal replaced by a **dynamic lorebook** the AI writes and maintains as you play. |
+| `The Woven Fate Storyteller.html` | A **director's chair** edition of the Dynamic game: no challenges, items, or quests. You write short notes, the AI writes passages about a point-of-view character, and everything can be rerolled or edited. |
 | `Woven Fate Editor.html` | A form-based editor for writing, checking, and exporting **lorebooks and rulebooks**. |
 | `Lorebook Converter.html` | Converts lorebooks from other tools into the Woven format. |
 | `Lorebook Test Editor.html` | A form-based editor for writing and validating the test scenes the Testbench reads. |
@@ -48,7 +50,7 @@ A typical workflow:
 2. **Write test scenes** in the Test Editor: short passages that should trigger particular entries.
 3. **Test** the lorebook against those scenes in the Testbench to see which entries fire and which get squeezed out by the budget.
 4. **Preview** a rulebook in the Editor's Preview & test page to check its levels and what the narrator will be told.
-5. **Play** it in The Woven Fate (or the Dynamic variant).
+5. **Play** it in The Woven Fate (or the Dynamic or Storyteller variant).
 
 ---
 
@@ -70,6 +72,16 @@ You describe what your character does. An AI game master narrates the result in 
 ### Supported API services
 
 Anthropic (Claude), OpenAI (GPT), Google Gemini, Groq, Mistral, DeepSeek, xAI (Grok), OpenRouter, Together AI, Fireworks AI, and any OpenAI-compatible endpoint (Ollama, LM Studio, custom proxies). You can save several named targets and switch between them. The default model is `claude-sonnet-4-6`.
+
+### Rate limits, retries, and smaller models
+
+Strict free tiers (Mistral, Gemini, Groq) reject bursts, and a turn makes several calls. The games therefore:
+
+- **Space requests per API target.** Each target has an optional **Min. delay between requests** (ms). Left blank, it defaults to about 1 s for Mistral, Gemini, and Groq, and to 0 for everything else. Enter `0` to switch spacing off, or a higher number if a free tier keeps saying "rate limited".
+- **Retry automatically** on 429, 502, 503, and 504 (up to 4 times, honouring `Retry-After`, otherwise backing off from 1.5 s), and once on 500. A small notice shows while a retry is waiting.
+- **Read Mistral-style error bodies**, so you see the provider's real message.
+- **Repair imperfect JSON.** Replies from smaller models are cleaned up (stray fences, prose around the JSON, raw line breaks in strings, replies cut off by the token limit) before the game gives up. Character gear returned as a list is accepted too.
+- **Strip markdown from lore** before it is sent to the model (`*`, `**`, `_`, backticks), which saves tokens. Turn it off with **Strip markdown from lore** in the Settings hub. Stored lore is never changed.
 
 Calls go **directly from your browser** to the service you choose. There is no backend proxy. Local or self-hosted endpoints may need CORS enabled.
 
@@ -155,6 +167,55 @@ After each turn the AI is asked to update a rolling summary (up to 1,500 charact
 - Dynamic lore is stored inside your saves. Saves from the standard version can be loaded; their journal and book content is used to seed the story-so-far.
 
 Pick Dynamic for long campaigns where continuity matters. Pick the standard version for cheaper, simpler sessions.
+
+---
+
+## The Woven Fate: Storyteller
+
+*(`The Woven Fate Storyteller.html`)*
+
+The Dynamic engine, turned around: instead of playing a character, you **direct** a story. There are no challenge buttons, items, quests, or suggestions. The AI writes passages about a **point-of-view character**, and you steer, correct, and curate.
+
+### Writing
+
+- **Happens** notes say what occurs next ("Mira finds the letter and hides it"). The narrator works them in as events.
+- **Steer** notes say how to write the next passage ("slower, more dread, stay inside her head"). They are never treated as events.
+- **Continue ⟳** (or an empty box) lets the story run on by itself.
+- **Length** (Short ≈150 words, Medium ≈350, Long ≈700, Chapter ≈1,200), **Person** (third, first, or second), and **Memory** update frequency can be changed at any time, from the bar above the input box.
+
+### The point-of-view character
+
+The character you describe in the setup (with an optional gender) is the character the story follows. If you leave it empty, the storyteller invents one that fits the setting, mood, lore, and any greeting you wrote. **✦ Generate setup** fills the field for you when it is empty, so you can edit it before beginning. The character's name also stands in for `{{user}}` in rulebook notes, and a locked memory entry for them is created at the start.
+
+### Reroll, undo, and editing
+
+- **⟳ Reroll** (under the latest passage) discards it and writes it again from the same note. It also rewinds the story memory and rulebook state to just before that passage, so nothing from the discarded version leaks into later passages.
+- **↶ Undo** removes the latest passage and puts your note back in the box.
+- **✎ Edit** (under any passage) opens it for editing in place. Saving also corrects what the narrator sees in its context window. Because the story memory may now disagree with your text, a notice offers **Re-sync memory**, which asks the AI to correct anything that contradicts your edit.
+- Reroll and Undo are available only for the most recent passage. If you edited the memory since, you are asked before it is rewound.
+
+### The memory editor
+
+**Memory** (in the bar above the story) opens everything the narrator remembers, all editable: the point-of-view character, the starting lore, the story-so-far summary, and every dynamic entry (name, trigger words, content, importance). Click an entry's name to open or close it. You can add or delete entries, and **Lock** an entry (or the summary) so memory updates never rewrite it. Entries you add by hand are locked automatically. **Update memory now** runs an update on demand.
+
+Memory update frequency is a setting: after every passage (default), every 2, 3, or 5 passages (several passages are summarised in one call), or manual only. A failed update is retried with the next one.
+
+### Rulebooks
+
+Rulebooks work as in the other games, as directions to the narrator that depend on state: the passage of time, a mood meter, things that happen at a threshold. They are **optional** here: no rulebook is loaded by default, and the Rulebook dialog has a **Remove** button. The rulebook reads your note (for keyword and AI rules) and the previous passage.
+
+### Differences from the other games
+
+| | Dynamic | Storyteller |
+|---|---|---|
+| You are | the player character | the director |
+| Challenge buttons, items, quests, journal | yes | no |
+| Extra AI calls per turn | judge + state extraction + memory | memory only (adjustable) |
+| Memory | summary ≤1,500 chars; entries ≤600 | summary ≤4,000 chars; entries ≤800; budget 6,000 |
+| Default rulebook | built-in Health & Fatigue | none |
+| Saves | shared with the other games | **separate** (`woven_fate_story_save:`), so they don't appear in the other games' lists |
+
+Saves keep the point-of-view character, locks, settings, and the snapshot that makes Reroll and Undo work after reloading. API targets, theme, and lorebook/rulebook files are shared with the other games.
 
 ---
 
@@ -515,7 +576,7 @@ This mirrors the game:
 - Your lorebooks, rulebooks, starting lore, custom setup text, and story text *are* sent to that service as part of prompts. Rulebooks with AI checks send a short extra request after each message.
 - Clearing site data for the page removes your keys and saves. Use **Export** on a save to keep a backup.
 - Individual saves are limited to roughly 4.8 MB.
-- Both game files use the same storage namespace (`woven_fate::`), so when they are served from the same browser origin they can see each other's saves and API targets. Browsers treat `file://` pages differently, so if saves don't appear in the other version, use **Export** and **Import**.
+- The standard and Dynamic games use the same storage namespace (`woven_fate::`), so when they are served from the same browser origin they can see each other's saves and API targets. The Storyteller shares API targets and theme, but keeps its saves separate. Browsers treat `file://` pages differently, so if saves don't appear in the other version, use **Export** and **Import**.
 - The Editor stores only unsaved drafts and the theme in your browser; nothing is sent anywhere.
 - Setup files are plain JSON you save yourself. They contain your lorebook and rulebook text if you include them, but never API keys.
 
