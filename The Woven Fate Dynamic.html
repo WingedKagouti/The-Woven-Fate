@@ -334,15 +334,29 @@ const PROVIDERS = {
     hostnames:["generativelanguage.googleapis.com"],
     defaultModel:"gemini-2.5-flash",
     buildUrl:(origin,model)=>`${origin}/v1beta/models/${model}:generateContent`,
-    buildRequest:({apiKey,model,messages,system,maxTokens})=>{
+    buildRequest:({apiKey,model,messages,system,maxTokens,url})=>{
       const headers = {"Content-Type":"application/json"};
       if(apiKey) headers["x-goog-api-key"] = apiKey;
+      if(/\/interactions\/?$/.test(String(url||"").split("?")[0])){
+        // Interactions API (.../interactions): stateless call, history sent as typed steps
+        const input = messages.map(m=>({type: m.role==="assistant" ? "model_output" : "user_input", content:[{type:"text", text:m.content}]}));
+        const ibody = {model, input, store:false, generation_config:{max_output_tokens:maxTokens}};
+        if(system) ibody.system_instruction = system;
+        return {headers, body:ibody};
+      }
       const contents = messages.map(m=>({role: m.role==="assistant" ? "model" : "user", parts:[{text:m.content}]}));
       const body = {contents, generationConfig:{maxOutputTokens:maxTokens}};
       if(system) body.systemInstruction = {parts:[{text:system}]};
       return {headers, body};
     },
     parseText:(data)=>{
+      // Interactions API: text lives in steps[].content[] of "model_output" steps (older revision: outputs[])
+      const textOf=(arr)=>(Array.isArray(arr)?arr:[]).filter(c=>c&&c.type==="text"&&typeof c.text==="string").map(c=>c.text).join("");
+      if(Array.isArray(data.steps)){
+        const t = data.steps.filter(s=>s&&s.type==="model_output").map(s=>textOf(s.content)).join("");
+        return t||null;
+      }
+      if(Array.isArray(data.outputs)) return textOf(data.outputs)||null;
       const cand = data.candidates && data.candidates[0];
       const parts = cand && cand.content && cand.content.parts;
       if(!parts) return null;
@@ -636,7 +650,7 @@ async function callClaude(messages,system,maxTokens){
   const model = (target.model && target.model.trim()) || providerDef.defaultModel;
   const endpoint = resolveEndpointUrl(target.url, providerDef, model);
   const {headers, body} = providerDef.buildRequest({
-    apiKey: target.key, model, messages, system, maxTokens: maxTokens||API_CONFIG.maxTokens,
+    apiKey: target.key, model, messages, system, maxTokens: maxTokens||API_CONFIG.maxTokens, url: endpoint,
   });
 
   const _t0=Date.now();

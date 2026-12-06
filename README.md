@@ -73,6 +73,15 @@ You describe what your character does. An AI game master narrates the result in 
 
 Anthropic (Claude), OpenAI (GPT), Google Gemini, Groq, Mistral, DeepSeek, xAI (Grok), OpenRouter, Together AI, Fireworks AI, and any OpenAI-compatible endpoint (Ollama, LM Studio, custom proxies). You can save several named targets and switch between them. The default model is `claude-sonnet-4-6`.
 
+### Google Gemini URLs
+
+Both of Google's request styles work. Pick the one you want with the **Service URL**:
+
+- `https://generativelanguage.googleapis.com` (just the origin) uses the classic `generateContent` endpoint for the model you enter. This is the default and the simplest choice.
+- `https://generativelanguage.googleapis.com/v1beta/interactions` (or `/v1/interactions`) uses the newer **Interactions API**. The game sends the model, the story so far as typed steps, the system prompt, and a token limit, and reads the reply from the model's output steps (thinking steps are ignored). Nothing is stored on Google's side (`store: false`).
+
+Either way, the **Model** field must be filled in: the Interactions endpoint rejects a request without one.
+
 ### Rate limits, retries, and smaller models
 
 Strict free tiers (Mistral, Gemini, Groq) reject bursts, and a turn makes several calls. The games therefore:

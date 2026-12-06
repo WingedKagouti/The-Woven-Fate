@@ -202,6 +202,13 @@ footer a { color: var(--textM); }
 </ol>
 <h3 id="supported-api-services">Supported API services</h3>
 <p>Anthropic (Claude), OpenAI (GPT), Google Gemini, Groq, Mistral, DeepSeek, xAI (Grok), OpenRouter, Together AI, Fireworks AI, and any OpenAI-compatible endpoint (Ollama, LM Studio, custom proxies). You can save several named targets and switch between them. The default model is <code>claude-sonnet-4-6</code>.</p>
+<h3 id="google-gemini-urls">Google Gemini URLs</h3>
+<p>Both of Google's request styles work. Pick the one you want with the <strong>Service URL</strong>:</p>
+<ul>
+<li><code>https://generativelanguage.googleapis.com</code> (just the origin) uses the classic <code>generateContent</code> endpoint for the model you enter. This is the default and the simplest choice.</li>
+<li><code>https://generativelanguage.googleapis.com/v1beta/interactions</code> (or <code>/v1/interactions</code>) uses the newer <strong>Interactions API</strong>. The game sends the model, the story so far as typed steps, the system prompt, and a token limit, and reads the reply from the model's output steps (thinking steps are ignored). Nothing is stored on Google's side (<code>store: false</code>).</li>
+</ul>
+<p>Either way, the <strong>Model</strong> field must be filled in: the Interactions endpoint rejects a request without one.</p>
 <h3 id="rate-limits-retries-and-smaller-models">Rate limits, retries, and smaller models</h3>
 <p>Strict free tiers (Mistral, Gemini, Groq) reject bursts, and a turn makes several calls. The games therefore:</p>
 <ul>
