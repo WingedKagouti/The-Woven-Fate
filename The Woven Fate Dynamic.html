@@ -208,10 +208,10 @@ const ENGINE_SYSTEM = {
 const MAX_KEY=3, MAX_ITEMS=5, MAX_CHARS=12;
 const HISTORY_LIMIT=15, HISTORY_KEEP=6, EVENTS_LIMIT=20, EVENTS_COLLAPSE=10;
 const CONTEXT_EVENTS_LIMIT=10, CONTEXT_ACTS_LIMIT=3;
-const SAVE_SIZE_LIMIT_BYTES=4800000;
+let SAVE_SIZE_LIMIT_BYTES=50000000; // lowered to 4.8 MB if only localStorage is available
 const BOOK_SUGGEST_ACTS=1, BOOK_SUGGEST_EVENTS=12;
 const AUTOSAVE_ID="autosave", AUTOSAVE_INTERVAL=5;
-const APP_VERSION="v6.2-dynamic";
+const APP_VERSION="v6.3-dynamic";
 
 const API_CONFIG = {
   defaultUrl: "https://api.anthropic.com/v1/messages",
@@ -500,43 +500,102 @@ const DEFAULT_MEMORY = {events:[],acts:[]};
 
 /* ============================== STORAGE SHIM =============================
    The original artifact ran in an environment providing a global
-   `window.storage` key/value API. This standalone HTML file has no such
-   backend, so it is reimplemented here on top of localStorage with the
-   exact same async shape ({key,value} / null), so all the app logic above
-   it is untouched. Everything is namespaced under "woven_fate::" so it
-   won't collide with anything else on the page's origin. */
+   `window.storage` key/value API. This standalone file reimplements it
+   with the exact same async shape ({key,value} / null).
+
+   Backend: IndexedDB (room for hundreds of MB; each browser sets its own
+   quota). If IndexedDB cannot be opened (some private modes, blocked
+   storage) it falls back to localStorage, which holds only about 5 MB in
+   total, and the per-save limit is lowered to match.
+
+   Migration: on startup every "woven_fate::" entry in localStorage is
+   copied to IndexedDB, read back and compared, and only then removed from
+   localStorage. An entry that fails the check stays where it is, and reads
+   fall back to localStorage for keys IndexedDB does not have.
+   Everything is namespaced under "woven_fate::" so it won't collide with
+   anything else on the page's origin. */
 (function(){
   const NS = "woven_fate::";
   function lsKey(k){ return NS + (k?1:0) + "::" + k; } // shared/private share the same origin here
+  const DB_NAME="woven_fate_store", STORE="kv", LS_LIMIT=4800000;
+  let db=null, mode="ls";
+  const LS={
+    get(k){ try{ return window.localStorage.getItem(k); }catch(e){ return null; } },
+    set(k,v){ try{ window.localStorage.setItem(k,v); return true; }catch(e){ return false; } },
+    del(k){ try{ window.localStorage.removeItem(k); }catch(e){} },
+    keys(pfx){ const out=[]; try{ for(let i=0;i<window.localStorage.length;i++){ const k=window.localStorage.key(i); if(k && k.indexOf(pfx)===0) out.push(k); } }catch(e){} return out; }
+  };
+  function openDb(){
+    return new Promise((res,rej)=>{
+      if(!window.indexedDB) return rej(new Error("IndexedDB unavailable"));
+      let q; try{ q=window.indexedDB.open(DB_NAME,1); }catch(e){ return rej(e); }
+      q.onupgradeneeded=()=>{ if(!q.result.objectStoreNames.contains(STORE)) q.result.createObjectStore(STORE); };
+      q.onsuccess=()=>res(q.result);
+      q.onerror=()=>rej(q.error||new Error("IndexedDB open failed"));
+      q.onblocked=()=>rej(new Error("IndexedDB blocked"));
+    });
+  }
+  function req(r){ return new Promise((res,rej)=>{ r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }
+  function idbGet(k){ return req(db.transaction(STORE,"readonly").objectStore(STORE).get(k)); }
+  function idbKeys(){ return req(db.transaction(STORE,"readonly").objectStore(STORE).getAllKeys()); }
+  function idbWrite(fn){ return new Promise((res,rej)=>{ const t=db.transaction(STORE,"readwrite"); fn(t.objectStore(STORE)); t.oncomplete=()=>res(true); t.onerror=()=>rej(t.error); t.onabort=()=>rej(t.error||new Error("aborted")); }); }
+  const idbPut=(k,v)=>idbWrite(s=>s.put(v,k));
+  const idbDel=k=>idbWrite(s=>s.delete(k));
+
+  async function migrate(){
+    let moved=0, failed=0;
+    for(const k of LS.keys(NS)){
+      const v=LS.get(k); if(v==null) continue;
+      try{ await idbPut(k,v); const back=await idbGet(k); if(back===v){ LS.del(k); moved++; } else failed++; }
+      catch(e){ failed++; }
+    }
+    return {moved,failed};
+  }
+  const ready=(async function(){
+    try{
+      db=await openDb();
+      await migrate();
+      mode="idb";
+      try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{}); }catch(e){}
+    }catch(e){
+      db=null; mode="ls";
+      try{ if(typeof SAVE_SIZE_LIMIT_BYTES!=="undefined") SAVE_SIZE_LIMIT_BYTES=LS_LIMIT; }catch(e2){}
+    }
+  })();
+
   window.storage = {
+    ready,
+    mode(){ return mode; },
     async get(key, shared){
-      try{
-        const raw = window.localStorage.getItem(lsKey(key));
-        if(raw===null) throw new Error("not found");
-        return {key, value:raw, shared:!!shared};
-      }catch(e){ throw e; }
+      await ready;
+      const k=lsKey(key); let v=null;
+      if(mode==="idb"){ try{ v=await idbGet(k); }catch(e){} }
+      if(v==null) v=LS.get(k);
+      if(v==null) throw new Error("not found");
+      return {key, value:v, shared:!!shared};
     },
     async set(key, value, shared){
-      try{
-        window.localStorage.setItem(lsKey(key), value);
-        return {key, value, shared:!!shared};
-      }catch(e){ return null; }
+      await ready;
+      const k=lsKey(key);
+      if(mode==="idb"){
+        try{ await idbPut(k,value); LS.del(k); return {key, value, shared:!!shared}; }
+        catch(e){ return null; }
+      }
+      return LS.set(k,value) ? {key, value, shared:!!shared} : null;
     },
     async delete(key, shared){
-      try{
-        window.localStorage.removeItem(lsKey(key));
-        return {key, deleted:true, shared:!!shared};
-      }catch(e){ return null; }
+      await ready;
+      const k=lsKey(key);
+      try{ if(mode==="idb") await idbDel(k); LS.del(k); return {key, deleted:true, shared:!!shared}; }
+      catch(e){ return null; }
     },
     async list(prefix, shared){
+      await ready;
       try{
-        const out=[];
-        const pfx = lsKey(prefix||"");
-        for(let i=0;i<window.localStorage.length;i++){
-          const k=window.localStorage.key(i);
-          if(k && k.indexOf(pfx)===0) out.push(k.slice(NS.length+3));
-        }
-        return {keys:out, prefix, shared:!!shared};
+        const pfx=lsKey(prefix||""), set=new Set();
+        if(mode==="idb"){ for(const k of await idbKeys()) if(typeof k==="string" && k.indexOf(pfx)===0) set.add(k); }
+        for(const k of LS.keys(pfx)) set.add(k);
+        return {keys:Array.from(set).map(k=>k.slice(NS.length+3)), prefix, shared:!!shared};
       }catch(e){ return null; }
     }
   };
@@ -594,6 +653,32 @@ function shuffle(arr){const a=[...arr];for(let i=a.length-1;i>0;i--){const j=Mat
 function newId(){return `${Date.now()}_${Math.random().toString(36).slice(2,8)}`;}
 function pick(arr){return arr[Math.floor(Math.random()*arr.length)];}
 function byteLength(str){ try{ return new Blob([str]).size; }catch(e){ return str.length; } }
+
+/* ---- save statistics: turns and storage used, shown in the saves list ---- */
+function fmtBytes(n){ n=Number(n)||0; if(n<1000) return n+" B"; if(n<1000000) return (n<10000?(n/1000).toFixed(1):Math.round(n/1000))+" KB"; return (n/1000000).toFixed(2)+" MB"; }
+const SAVE_PART_LABELS={msgs:"story text",history:"model history",memory:"memory",books:"books",lorebook:"lorebook",dynLore:"dynamic lore",snap:"reroll snapshot",rulebook:"rulebook",rbState:"rulebook state",startLore:"starting lore",characters:"characters",custom:"custom setup"};
+function saveStatsOf(d,raw){
+  let turns=0, parts=[];
+  try{
+    turns=(Array.isArray(d.msgs)?d.msgs:[]).filter(m=>m&&m.type==="narrator").length;
+    for(const k of Object.keys(d)){ if(d[k]==null) continue; const n=byteLength(JSON.stringify(d[k])); if(n>=2048) parts.push([SAVE_PART_LABELS[k]||k,n]); }
+    parts.sort((a,b)=>b[1]-a[1]); parts=parts.slice(0,4);
+  }catch(e){}
+  return {turns,bytes:byteLength(raw),parts};
+}
+function saveStatHtml(m){
+  if(!m||m.bytes==null) return "";
+  const pct=Math.round(100*m.bytes/SAVE_SIZE_LIMIT_BYTES), warn=pct>=70;
+  const tip=`${fmtBytes(m.bytes)} of the ${fmtBytes(SAVE_SIZE_LIMIT_BYTES)} per-save limit (${pct}%).`+(m.parts&&m.parts.length?` Biggest parts: ${m.parts.map(p=>p[0]+" "+fmtBytes(p[1])).join(", ")}.`:"");
+  return ` &nbsp;·&nbsp; <span title="${attr(tip)}" style="${warn?"color:var(--delClr)":""}">${m.turns} turn${m.turns===1?"":"s"} · ${fmtBytes(m.bytes)}${pct>=50?` (${pct}%)`:""}</span>${pct>=50&&m.parts&&m.parts.length?`<div style="color:var(--textD);font-size:10px;margin-top:2px">Biggest: ${escapeHtml(m.parts.map(p=>p[0]+" "+fmtBytes(p[1])).join(" · "))}</div>`:""}`;
+}
+function saveTotalsHtml(){
+  const list=[...(S.saveList||[])]; if(S.autosaveMeta) list.push(S.autosaveMeta);
+  const known=list.filter(m=>m&&m.bytes!=null); if(!known.length) return "";
+  const sum=known.reduce((a,m)=>a+m.bytes,0);
+  const big=[...known].sort((a,b)=>b.bytes-a.bytes)[0];
+  return `<div style="text-align:center;color:var(--textD);font-size:11px;letter-spacing:0.5px;margin-bottom:4px">${known.length} save${known.length===1?"":"s"}${S.autosaveMeta?" (including the autosave)":""} · ${fmtBytes(sum)} in total · each save is limited to ${fmtBytes(SAVE_SIZE_LIMIT_BYTES)}. Saves above 50% show what takes the space. Stored in ${window.storage.mode()==="idb"?"IndexedDB":"localStorage (fallback, about 5 MB in total)"}.</div>`;
+}
 
 /* ---- Rate-limit safety: per-target spacing queue + retry with backoff ----
    Strict API tiers (e.g. Mistral free at ~1 request/second) reject bursts, and a turn fires several
@@ -1024,16 +1109,11 @@ function setState(updater, updateFn){
 }
 
 const SESSION_STORAGE_KEY = "woven_fate_session_v1";
-function persistSession(){
-  try{
-    window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({
-      dark:S.dark, mood:S.mood, setting:S.setting, engine:S.engine,
-      player:S.player, memory:S.memory, books:S.books, msgs:S.msgs,
-      history:S.history, screen:S.screen, autosaveEnabled:S.autosaveEnabled, lorebook:S.lorebook,rulebook:S.rulebook,rbState:S.rbState,custom:S.custom,startLore:S.startLore,dynLore:S.dynLore,
-      savedAt:Date.now(),
-    }));
-  }catch(e){ /* storage full/unavailable \u2014 non-fatal, Tales saves are the durable store */ }
-}
+/* The old per-change "session snapshot" was written here but never read back (Tales
+   autosave and saves are the restore path), so it only consumed storage. It is now a
+   no-op, and any leftover copy is removed. */
+function persistSession(){}
+try{ window.localStorage.removeItem("woven_fate_session_v1"); window.localStorage.removeItem("woven_fate_story_session_v1"); }catch(e){}
 
 /* ============================== GAME ENGINE LOGIC ============================== */
 
@@ -1057,7 +1137,7 @@ async function refreshSaveList(){
       const r = await window.storage.get(saveKey(id));
       if(r && r.value){
         const d = JSON.parse(r.value);
-        metas.push({id,name:d.name,mood:d.mood,setting:d.setting,engine:d.engine,custom:d.custom,gender:d.gender,desc:d.desc,savedAt:d.savedAt});
+        metas.push({id,name:d.name,mood:d.mood,setting:d.setting,engine:d.engine,custom:d.custom,gender:d.gender,desc:d.desc,savedAt:d.savedAt,...saveStatsOf(d,r.value)});
       }
     }catch(e){}
   }
@@ -2941,7 +3021,7 @@ async function compactHistory(newHistory){
 async function refreshAutosaveMeta(){
   try{
     const r=await window.storage.get(saveKey(AUTOSAVE_ID));
-    if(r && r.value){ const d=JSON.parse(r.value); S.autosaveMeta={name:d.name,mood:d.mood,setting:d.setting,engine:d.engine,custom:d.custom,savedAt:d.savedAt}; }
+    if(r && r.value){ const d=JSON.parse(r.value); S.autosaveMeta={name:d.name,mood:d.mood,setting:d.setting,engine:d.engine,custom:d.custom,savedAt:d.savedAt,...saveStatsOf(d,r.value)}; }
     else S.autosaveMeta=null;
   }catch(e){ S.autosaveMeta=null; }
 }
@@ -2968,7 +3048,7 @@ async function performAutosave(narratorCountAtCall){
     }
     const res=await window.storage.set(saveKey(AUTOSAVE_ID),payloadStr);
     if(!res) throw new Error("Autosave failed \u2014 storage write did not complete. You may be at your total storage limit; manual saves will likely fail too.");
-    S.autosaveMeta={name,mood:S.mood,setting:S.setting,engine:S.engine,custom:S.custom,savedAt:payload.savedAt};
+    S.autosaveMeta={name,mood:S.mood,setting:S.setting,engine:S.engine,custom:S.custom,savedAt:payload.savedAt,...saveStatsOf(payload,payloadStr)};
     S.lastSaveTurnCount=narratorCountAtCall;
     S.saveTracking={...S.saveTracking,result:"autosaved",message:null};
     render();
@@ -3694,7 +3774,7 @@ function renderSavesScreen(){
   const rightExtra = `<button class="link-btn" data-act="goScreen" data-screen="${backTarget}" style="color:${b?"var(--accLo)":"var(--newBtn)"};font-size:11px;cursor:${b?"not-allowed":"pointer"}" ${b?"disabled":""}>Back</button>`;
 
   let importMsg="";
-  if(S.importStatus==="ok") importMsg=`<div style="text-align:center;font-size:11px;color:${OUTCOME_META.success.color};margin-bottom:14px">\u2726 Imported successfully</div>`;
+  if(S.importStatus==="ok") importMsg=`<div style="text-align:center;font-size:11px;color:${OUTCOME_META.success.color};margin-bottom:14px">\u2726 ${S.importNote?escapeHtml(S.importNote):"Imported successfully"}</div>`;
   else if(S.importStatus==="error") importMsg=`<div style="text-align:center;font-size:11px;color:${OUTCOME_META.failure.color};margin-bottom:14px">\u2717 Invalid save file</div>`;
   else if(S.importStatus==="too_large") importMsg=`<div style="text-align:center;font-size:11px;color:${OUTCOME_META.failure.color};margin-bottom:14px">\u2717 This file exceeds the per-save storage limit and can't be imported</div>`;
 
@@ -3708,7 +3788,7 @@ function renderSavesScreen(){
     cards+=`<div data-act="loadSave" data-id="${attr(AUTOSAVE_ID)}" style="cursor:${b?"not-allowed":"pointer"};opacity:${b?0.6:1};border:1px dashed var(--bookClr);border-radius:6px;padding:12px 14px;background:var(--bgCard);display:flex;justify-content:space-between;align-items:center;gap:10px">
       <div style="min-width:0">
         <div style="color:var(--bookClr);font-size:14px;margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">\u27f3 ${escapeHtml(am.name)}</div>
-        <div style="color:var(--textD);font-size:11px;letter-spacing:0.5px">${labelsOf(am).map(escapeHtml).join(' \u00b7 ')} &nbsp;\u00b7&nbsp; ${escapeHtml(new Date(am.savedAt).toLocaleString())}</div>
+        <div style="color:var(--textD);font-size:11px;letter-spacing:0.5px">${labelsOf(am).map(escapeHtml).join(' \u00b7 ')} &nbsp;\u00b7&nbsp; ${escapeHtml(new Date(am.savedAt).toLocaleString())}${saveStatHtml(am)}</div>
       </div>
       <div style="display:flex;align-items:center;gap:4px;flex-shrink:0">
         <button data-act="exportSave" data-id="${attr(AUTOSAVE_ID)}" style="background:none;border:1px solid var(--bdrM);border-radius:4px;color:var(--textM);font-size:11px;cursor:pointer;padding:4px 9px;outline:none">Export</button>
@@ -3732,7 +3812,7 @@ function renderSavesScreen(){
       cards+=`<div data-act="loadSave" data-id="${attr(sv.id)}" style="cursor:${b?"not-allowed":"pointer"};opacity:${b?0.6:1};border:1px solid var(--cardBdr);border-radius:6px;padding:12px 14px;background:var(--bgCard);display:flex;justify-content:space-between;align-items:center;gap:10px">
         <div style="flex:1;min-width:0">
           <div style="color:var(--accHi);font-size:14px;margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(sv.name)}</div>
-          <div style="color:var(--textD);font-size:11px;letter-spacing:0.5px">${escapeHtml(ml)} \u00b7 ${escapeHtml(sl)} \u00b7 ${escapeHtml(el)} &nbsp;\u00b7&nbsp; ${escapeHtml(new Date(sv.savedAt).toLocaleString())}</div>
+          <div style="color:var(--textD);font-size:11px;letter-spacing:0.5px">${escapeHtml(ml)} \u00b7 ${escapeHtml(sl)} \u00b7 ${escapeHtml(el)} &nbsp;\u00b7&nbsp; ${escapeHtml(new Date(sv.savedAt).toLocaleString())}${saveStatHtml(sv)}</div>
         </div>
         <div style="display:flex;align-items:center;gap:4px;flex-shrink:0">
           <button data-act="renameStart" data-id="${attr(sv.id)}" data-name="${attr(sv.name)}" style="background:none;border:1px solid var(--bdrM);border-radius:4px;color:var(--textM);font-size:11px;cursor:pointer;padding:4px 9px;outline:none">Rename</button>
@@ -3742,12 +3822,14 @@ function renderSavesScreen(){
       </div>`;
     }
   });
+  if(cards) cards=saveTotalsHtml()+cards;
 
   return `<div class="hdr-wrap">
     ${headerBarHtml(rightExtra)}
     <div data-scroller="saves" style="flex:1;overflow-y:auto;padding:24px 26px">
       <div style="display:flex;align-items:center;justify-content:center;gap:14px;margin-bottom:8px;position:relative">
         <div style="color:var(--textM);font-size:13px;letter-spacing:2px;text-transform:uppercase">Your Tales</div>
+        <button data-act="exportAll" ${b?"disabled":""} title="Download every save as one backup file" style="position:absolute;left:0;padding:5px 12px;background:transparent;border:1px solid var(--bdrM);border-radius:4px;color:var(--textM);cursor:${b?"not-allowed":"pointer"};font-size:11px;letter-spacing:0.5px;outline:none">Export all</button>
         <label style="position:absolute;right:0;display:inline-block;padding:5px 14px;background:transparent;border:1px solid ${b?"var(--bdrM)":"var(--acc)"};border-radius:4px;color:${b?"var(--accLo)":"var(--accHi)"};cursor:${b?"not-allowed":"pointer"};font-size:11px;letter-spacing:0.5px">
           Import\u2026
           <input type="file" accept="application/json,.json" id="importFileInput" ${b?"disabled":""} style="display:none"/>
@@ -5028,6 +5110,71 @@ if(typeof buildDynContext==="function"){
   const _bl=buildLoreContext;
   buildLoreContext=function(x){ const o=onceText(), b=_bl(x); return o?[b,o].filter(Boolean).join("\n\n"):b; };
 }
+})();
+
+/* =====================================================================
+   BACKUP BUNDLE (v1): "Export all" and import of a whole backup file.
+   One file holds every save (autosave included), so a full backup before
+   a big change is a single click.
+   ===================================================================== */
+(function(){
+"use strict";
+const FORMAT="woven-fate-backup/v1";
+function stamp(){ const d=new Date(),p=n=>String(n).padStart(2,"0"); return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}`; }
+async function exportAll(){
+  try{
+    const ids=await getSaveIndex(); const all=[...ids,AUTOSAVE_ID]; const saves=[];
+    for(const id of all){ try{ const r=await window.storage.get(saveKey(id)); if(r&&r.value) saves.push({id,data:JSON.parse(r.value)}); }catch(e){} }
+    if(!saves.length){ S.importStatus=null; return; }
+    const bundle={format:FORMAT,app:APP_VERSION,exportedAt:new Date().toISOString(),saves};
+    const blob=new Blob([JSON.stringify(bundle)],{type:"application/json"});
+    const url=URL.createObjectURL(blob), a=document.createElement("a");
+    a.href=url; a.download=`woven-fate-backup-${stamp()}.json`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(()=>URL.revokeObjectURL(url),2000);
+  }catch(e){}
+}
+async function importBundle(file,ev){
+  let ok=0,skipped=0,total=0;
+  try{
+    const bundle=JSON.parse(await file.text());
+    const list=Array.isArray(bundle&&bundle.saves)?bundle.saves:[];
+    total=list.length;
+    const ids=await getSaveIndex();
+    for(const it of list){
+      try{
+        const d=validateSave(it&&it.data);
+        if(!d.savedAt) d.savedAt=Date.now();
+        const str=JSON.stringify(d);
+        if(byteLength(str)>SAVE_SIZE_LIMIT_BYTES){ skipped++; continue; }
+        const id=newId();
+        const res=await window.storage.set(saveKey(id),str);
+        if(!res){ skipped++; continue; }
+        ids.push(id); ok++;
+      }catch(e){ skipped++; }
+    }
+    await setSaveIndex(ids);
+    await refreshSaveList();
+    S.importStatus=ok?"ok":"error";
+    S.importNote=ok?`Imported ${ok} of ${total} save${total===1?"":"s"}${skipped?` (${skipped} skipped: invalid or too large)`:""}`:null;
+  }catch(e){ S.importStatus="error"; S.importNote=null; }
+  render();
+  try{ ev.target.value=""; }catch(e){}
+}
+const _hif=handleImportFile;
+handleImportFile=function(ev){
+  const file=ev&&ev.target&&ev.target.files&&ev.target.files[0];
+  S.importNote=null;
+  if(!file||(typeof busy==="function"&&busy())) return _hif(ev);
+  file.slice(0,2000).text().then(head=>{
+    if(head.indexOf('"'+FORMAT+'"')>=0&&/"format"\s*:/.test(head)) return importBundle(file,ev);
+    return _hif(ev);
+  },()=>_hif(ev));
+};
+document.addEventListener("click",e=>{
+  const el=e.target&&e.target.closest&&e.target.closest('[data-act="exportAll"]');
+  if(el){ e.stopPropagation(); exportAll(); }
+},true);
 })();
 </script>
 </body>

@@ -144,7 +144,7 @@ Your character's physical and emotional state (health, fatigue, trust, and anyth
 - **Suggestions** for what to do next, with re-roll
 - **Continue the story** and **Regenerate** for the last response. Continue also runs the rulebook, because the last reply can change the meters.
 - **Books:** when enough has happened the game offers to close a chapter, summarise it, and carry the summary forward
-- **Saves:** manual saves, an **autosave** (every 5 turns, toggleable), rename, delete, and export/import as JSON. Meter values, custom mood/setting/plot text, and the starting lore are part of the save. Older saves load fine.
+- **Saves:** manual saves, an **autosave** (every 5 turns, toggleable), rename, delete, and export/import as JSON, plus **Export all** for a one-file backup of everything. Each save shows its turn count and size. Meter values, custom mood/setting/plot text, and the starting lore are part of the save. Older saves load fine.
 - Light and dark themes
 - A **Settings hub** (the ⚙ icon) that gathers the API target, the lorebook, the rulebook, and the **Debug stats** toggle, which shows lorebook, rulebook, and API stats under each response
 
@@ -615,11 +615,13 @@ This mirrors the game:
 
 ## Privacy and storage
 
-- API targets (including **API keys**), saves, session state, and theme preferences are stored in your browser's `localStorage`. They never leave your machine except in requests to the API service you configured.
+- **Saves and the autosave** are stored in your browser's **IndexedDB**, which has room for hundreds of megabytes (the exact amount is set by the browser; Safari on iOS allows about 1 GB per site). API targets (including **API keys**), theme, and other preferences stay in `localStorage`. None of it leaves your machine except in requests to the API service you configured.
+- **Older saves move automatically.** The first time a new version opens, saves that an older version kept in `localStorage` are copied into IndexedDB, checked against the originals, and only then removed. An entry that fails the check stays where it was and keeps working. If IndexedDB can't be used (some private modes, or blocked site storage), the games fall back to `localStorage`, show "Stored in localStorage (fallback)" in the saves list, and the per-save limit drops back to 4.8 MB. Private or incognito windows discard stored data when they close, so don't rely on saves there.
+- Safari on iOS may delete a site's stored data after a long period of non-use. Use **Export all** now and then.
 - Your lorebooks, rulebooks, starting lore, custom setup text, and story text *are* sent to that service as part of prompts. Rulebooks with AI checks send a short extra request after each message.
-- Clearing site data for the page removes your keys and saves. Use **Export** on a save to keep a backup.
-- Individual saves are limited to roughly 4.8 MB.
-- The standard and Dynamic games use the same storage namespace (`woven_fate::`), so when they are served from the same browser origin they can see each other's saves and API targets. The Storyteller shares API targets and theme, but keeps its saves separate. Browsers treat `file://` pages differently, so if saves don't appear in the other version, use **Export** and **Import**.
+- Clearing site data for the page removes your keys and saves. Use **Export** on a save, or **Export all** at the top of the saves list, which downloads every save (autosave included) as one backup file. **Import** accepts either a single save or a whole backup file and adds the saves to your list.
+- Individual saves are limited to 50 MB. The saves list shows each save's **turn count** (narrator passages) and **size**, with a total at the top. Saves at 50% of the limit or more also list their biggest parts (story text, model history, lore, memory, and in the Storyteller the reroll snapshot), and sizes in red are above 70%. If a save is getting full, export it, then prune lore, memory, or old story, or start a fresh save.
+- The standard and Dynamic games use the same stored saves, so when they are served from the same browser origin they can see each other's saves and API targets. The Storyteller shares API targets and theme, but keeps its saves separate. Browsers treat `file://` pages differently, so if saves don't appear in the other version, use **Export** and **Import**.
 - The Studio sends your scene text, prompt, and any attached picture to the image or vision service you chose. Generated pictures are held in memory only and are not written to `localStorage` or saves; the Studio's settings (target, model, style line) are kept in `localStorage`.
 - The Editor stores only unsaved drafts and the theme in your browser; nothing is sent anywhere.
 - Setup files are plain JSON you save yourself. They contain your lorebook and rulebook text if you include them, but never API keys.
