@@ -197,6 +197,10 @@ The Dynamic engine, turned around: instead of playing a character, you **direct*
 
 The character you describe in the setup (with an optional gender) is the character the story follows. If you leave it empty, the storyteller invents one that fits the setting, mood, lore, and any greeting you wrote. **✦ Generate setup** fills the field for you when it is empty, so you can edit it before beginning. The character's name also stands in for `{{user}}` in rulebook notes, and a locked memory entry for them is created at the start.
 
+### Saving the story as text
+
+**Save Story (.md)** in the bar under the story downloads the passages as one Markdown file, in order, separated by blank lines. It leaves out your director notes, the memory, the rulebook, and every other kind of metadata, so the file is just the story as it currently reads (including any edits you made). The button is disabled until there is a passage. This is separate from **Save**, which stores the whole working state (notes, memory, rulebook) in your browser so you can continue later.
+
 ### Reroll, undo, and editing
 
 - **⟳ Reroll** (under the latest passage) discards it and writes it again from the same note. It also rewinds the story memory and rulebook state to just before that passage, so nothing from the discarded version leaks into later passages.
@@ -312,7 +316,7 @@ After each message you send (and each press of Continue) the rulebook runs in th
 
 1. **Dice** set to roll *before the reply* are rolled.
 2. **Keyword rules** are checked against your message.
-3. **AI checks** (an extra short call) answer the rulebook's yes/no questions about what just happened, and may detect time skips, item changes, and journal events.
+3. **AI checks** (an extra short call) answer the rulebook's yes/no questions about what just happened, and may detect time skips, item changes, and journal events. The check judges your message and the *previous* reply before the next reply is written, so a change shows up in the meters when you take your next step. In the Storyteller your message is the director's note, or nothing when you press Continue. The call gets a generous output budget (models that think before answering would otherwise run out) and is retried once if the answer is unusable. If it still fails, the meters panel shows a warning; keyword rules still apply that turn.
 4. **Decay and the clock** step, if nothing else changed a meter.
 5. **Dice** set to roll *after the meters* are rolled.
 6. **Triggers** run, reacting to the new values.

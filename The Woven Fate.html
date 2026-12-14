@@ -211,7 +211,7 @@ const CONTEXT_EVENTS_LIMIT=10, CONTEXT_ACTS_LIMIT=3;
 let SAVE_SIZE_LIMIT_BYTES=50000000; // lowered to 4.8 MB if only localStorage is available
 const BOOK_SUGGEST_ACTS=1, BOOK_SUGGEST_EVENTS=12;
 const AUTOSAVE_ID="autosave", AUTOSAVE_INTERVAL=5;
-const APP_VERSION="v6.3";
+const APP_VERSION="v6.4";
 
 const API_CONFIG = {
   defaultUrl: "https://api.anthropic.com/v1/messages",
@@ -1899,8 +1899,12 @@ async function runRulebookTurn(action,opts){
       };
       const lines=qs.map(qline);
       const prompt=`You are the referee of an interactive story. Decide what happened in the latest exchange.\n\nPrevious story passage:\n"""${prev||"(none yet)"}"""\n\nPlayer's latest message:\n"""${cont?"(none: the player asked the story to continue by itself)":text}"""\n\nQuestions. Each says which text to judge. Answer true only if it clearly happened, not if it is merely implied or hoped for. A NUMBER question asks for a signed amount; answer 0 if nothing happened. A PICK ONE question wants one id as a string.\n${lines.join("\n")}\n\nReturn ONLY raw JSON: {"a":{"q1":true|false|number|"id"|{...},...}} with one entry per question.`;
-      const raw=await callClaude([{role:"user",content:prompt}],"Respond ONLY with raw JSON, no markdown.",Math.min(1100,100+qs.length*14+((cms.length||jPend.length)?250:0)));
-      const p=parseJSON(raw,null); ans=p&&p.a&&typeof p.a==="object"?p.a:null;
+      // Generous output budget: models that "think" before answering spend part of it on reasoning, and a
+      // truncated reply used to make the whole AI check fail silently. One retry with a doubled budget.
+      const bud=Math.min(6000,1000+qs.length*40+((cms.length||jPend.length)?400:0));
+      const ask=async(mt)=>{ const raw=await callClaude([{role:"user",content:prompt}],"Respond ONLY with raw JSON, no markdown.",mt); const p=parseJSON(raw,null); return p&&p.a&&typeof p.a==="object"?p.a:null; };
+      ans=await ask(bud);
+      if(!ans) ans=await ask(Math.min(8000,bud*2));
     }catch(e){ ans=null; }
     if(!ans) stats.failed=true;
     else {
@@ -2237,16 +2241,20 @@ function rbSituationsHtml(){
   const caps=rbActiveRules().map(r=>r.caption).filter(Boolean);
   return caps.length?`<div class="rb-sit">${caps.map(c=>`<span class="rb-sit-i">${escapeHtml(rbSub(c,true))}</span>`).join("")}</div>`:"";
 }
+function rbCheckNoteHtml(){
+  const st=S.lastRbStats; if(!st||!st.failed) return "";
+  return `<div style="grid-column:1/-1;flex:1 1 100%;width:100%;font-size:11px;color:var(--delClr);margin:4px 0;line-height:1.4">\u26a0 The last AI check got no usable answer from the model, so AI rules were skipped for that turn (keyword rules still ran). If it repeats, use a model or setting with a larger output budget.</div>`;
+}
 function rbHudHtml(){
   if(!S.rbState) return "";
   const list=rbShownMeters(false);
-  return S.rbHudMode==="minimal"?list.map(rbChipHtml).join(""):list.map(m=>rbCardHtml(m,false)).join("")+rbSituationsHtml();
+  return (S.rbHudMode==="minimal"?list.map(rbChipHtml).join(""):list.map(m=>rbCardHtml(m,false)).join("")+rbSituationsHtml())+rbCheckNoteHtml();
 }
 function renderStatusPanelInner(){
   const list=rbShownMeters(true), rb=S.rulebook&&S.rulebook.rb;
   const head=rb?`<div class="panel-label">${escapeHtml(rb.name)}${S.rulebook.source==="default"?" (built-in)":""}</div>`:"";
   const cards=list.length?`<div class="rb-grid">${list.map(m=>rbCardHtml(m,true)).join("")}</div>`:`<div style="color:var(--textD);font-style:italic">This rulebook has no visible meters.</div>`;
-  return `<div>${head}${cards}${rbSituationsHtml()}</div>`;
+  return `<div>${head}${cards}${rbSituationsHtml()}${rbCheckNoteHtml()}</div>`;
 }
 function rbAnimate(root){
   requestAnimationFrame(()=>requestAnimationFrame(()=>{

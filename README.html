@@ -360,6 +360,8 @@ footer a { color: var(--textM); }
 </ul>
 <h3 id="the-point-of-view-character">The point-of-view character</h3>
 <p>The character you describe in the setup (with an optional gender) is the character the story follows. If you leave it empty, the storyteller invents one that fits the setting, mood, lore, and any greeting you wrote. <strong>✦ Generate setup</strong> fills the field for you when it is empty, so you can edit it before beginning. The character's name also stands in for <code>{{user}}</code> in rulebook notes, and a locked memory entry for them is created at the start.</p>
+<h3 id="saving-the-story-as-text">Saving the story as text</h3>
+<p><strong>Save Story (.md)</strong> in the bar under the story downloads the passages as one Markdown file, in order, separated by blank lines. It leaves out your director notes, the memory, the rulebook, and every other kind of metadata, so the file is just the story as it currently reads (including any edits you made). The button is disabled until there is a passage. This is separate from <strong>Save</strong>, which stores the whole working state (notes, memory, rulebook) in your browser so you can continue later.</p>
 <h3 id="reroll-undo-and-editing">Reroll, undo, and editing</h3>
 <ul>
 <li><strong>⟳ Reroll</strong> (under the latest passage) discards it and writes it again from the same note. It also rewinds the story memory and rulebook state to just before that passage, so nothing from the discarded version leaks into later passages.</li>
@@ -494,7 +496,7 @@ footer a { color: var(--textM); }
 <ol>
 <li><strong>Dice</strong> set to roll <em>before the reply</em> are rolled.</li>
 <li><strong>Keyword rules</strong> are checked against your message.</li>
-<li><strong>AI checks</strong> (an extra short call) answer the rulebook's yes/no questions about what just happened, and may detect time skips, item changes, and journal events.</li>
+<li><strong>AI checks</strong> (an extra short call) answer the rulebook's yes/no questions about what just happened, and may detect time skips, item changes, and journal events. The check judges your message and the <em>previous</em> reply before the next reply is written, so a change shows up in the meters when you take your next step. In the Storyteller your message is the director's note, or nothing when you press Continue. The call gets a generous output budget (models that think before answering would otherwise run out) and is retried once if the answer is unusable. If it still fails, the meters panel shows a warning; keyword rules still apply that turn.</li>
 <li><strong>Decay and the clock</strong> step, if nothing else changed a meter.</li>
 <li><strong>Dice</strong> set to roll <em>after the meters</em> are rolled.</li>
 <li><strong>Triggers</strong> run, reacting to the new values.</li>
