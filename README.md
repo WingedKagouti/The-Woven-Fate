@@ -135,7 +135,7 @@ After each narration, the game extracts and tracks:
 - Your current **quest** and completed quests
 - **Key items** and **general items** (gained and lost)
 - **Tools of the Trade**, a baseline kit derived from your character
-- **Characters** you meet, including role, status (ally, hostile, romantic, and so on), aliases, and merges
+- **Characters** you meet, including role, status (ally, hostile, romantic, and so on, or **player** for the character you play, which is never dropped when the list is full), aliases, and merges
 
 Your character's physical and emotional state (health, fatigue, trust, and anything else you define) is handled by the **rulebook**, shown as meters above the story. See [Rulebooks](#rulebooks).
 
@@ -210,7 +210,13 @@ The character you describe in the setup (with an optional gender) is the charact
 
 ### The memory editor
 
-**Memory** (in the bar above the story) opens everything the narrator remembers, all editable: the point-of-view character, the starting lore, the story-so-far summary, and every dynamic entry (name, trigger words, content, importance). Click an entry's name to open or close it. You can add or delete entries, and **Lock** an entry (or the summary) so memory updates never rewrite it. Entries you add by hand are locked automatically. **Update memory now** runs an update on demand.
+**Memory** (in the bar above the story) opens everything the narrator remembers, all editable: the point-of-view character, the starting lore, the story-so-far summary, the **Characters** list, and every lore entry (name, trigger words, content, importance). Click an entry's name to open or close it. You can add or delete entries, and **Lock** an entry (or the summary) so memory updates never rewrite it. Entries you add by hand are locked automatically. **Update memory now** runs an update on demand.
+
+**Characters** are kept separately from the lore, as in the other two games, but with editable fields. The list tracks up to **12** characters other than the point-of-view character. Each has a name, other names (nicknames, titles, earlier names), a role, a status (point of view character, ally, hostile, neutral, unknown, romantic, deceased, other), an "in the scene now" tick, and a description of up to 500 characters (appearance, manner, relationship, goals, situation). The narrator is always told about the characters in the scene, plus anyone named in the last two passages or your note.
+
+The **point of view character** status is for a character the story is told from. It is used if the story switches viewpoint, or if you want to mark one yourself. These characters are listed first and are never replaced when the list is full.
+
+The same memory update that refreshes the summary adds and updates characters. Lore entries (still up to 800 characters each, with the same summary and budget limits) now cover places, groups, objects, events, promises and threats. They no longer describe who a character is, but the summary and entries still say what characters *did*, by name. **Lock** a character to stop updates from changing it (characters you add by hand are locked automatically). When the list is full, a new character replaces the oldest unlocked one who is not in the scene. If every character is locked, new ones are not added. For an existing story, **→ Character** on a lore entry moves it into the list. Reroll, Undo and saves cover characters too.
 
 Memory update frequency is a setting: after every passage (default), every 2, 3, or 5 passages (several passages are summarised in one call), or manual only. A failed update is retried with the next one.
 

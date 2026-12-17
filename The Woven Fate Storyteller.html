@@ -216,7 +216,7 @@ const CONTEXT_EVENTS_LIMIT=10, CONTEXT_ACTS_LIMIT=3;
 let SAVE_SIZE_LIMIT_BYTES=50000000; // lowered to 4.8 MB if only localStorage is available
 const BOOK_SUGGEST_ACTS=1, BOOK_SUGGEST_EVENTS=12;
 const AUTOSAVE_ID="autosave", AUTOSAVE_INTERVAL=5;
-const APP_VERSION="v1.3-storyteller";
+const APP_VERSION="v1.4-storyteller";
 
 const API_CONFIG = {
   defaultUrl: "https://api.anthropic.com/v1/messages",
@@ -661,7 +661,7 @@ function byteLength(str){ try{ return new Blob([str]).size; }catch(e){ return st
 
 /* ---- save statistics: turns and storage used, shown in the saves list ---- */
 function fmtBytes(n){ n=Number(n)||0; if(n<1000) return n+" B"; if(n<1000000) return (n<10000?(n/1000).toFixed(1):Math.round(n/1000))+" KB"; return (n/1000000).toFixed(2)+" MB"; }
-const SAVE_PART_LABELS={msgs:"story text",history:"model history",memory:"memory",books:"books",lorebook:"lorebook",dynLore:"dynamic lore",snap:"reroll snapshot",rulebook:"rulebook",rbState:"rulebook state",startLore:"starting lore",characters:"characters",custom:"custom setup"};
+const SAVE_PART_LABELS={msgs:"story text",history:"model history",memory:"memory",books:"books",lorebook:"lorebook",dynLore:"dynamic lore",cast:"characters",snap:"reroll snapshot",rulebook:"rulebook",rbState:"rulebook state",startLore:"starting lore",characters:"characters",custom:"custom setup"};
 function saveStatsOf(d,raw){
   let turns=0, parts=[];
   try{
@@ -4737,12 +4737,13 @@ function buildSystem(mood,setting,engine,pi,isJudge){
   if(pi.gender&&pi.gender!=="undefined") bits.push(`gender: ${pi.gender}`);
   if(pi.desc) bits.push(`description: ${pi.desc}`);
   const povLine=`\n\nThe story follows ${povRef()}${bits.length?` (${bits.join("; ")})`:""}. Keep these traits consistent in every passage.`;
+  const castLine=pi.castContext?`\n\nCharacters the story is tracking (stay consistent with their looks, manner and relationships; those marked "in the scene" are present now):\n${pi.castContext}`:"";
   const memLine=pi.memoryContext?`\n\nStory so far and memory (for continuity — do not restate verbatim, just stay consistent with it):\n${pi.memoryContext}`:"";
   const startLine=pi.startLore?`\n\nStarting lore (permanent canon for this story — always true; stay consistent with it, use it naturally, never quote it or mention that it exists):\n${pi.startLore}`:"";
   const loreLine=pi.loreContext?`\n\nWorld lore (established canon — stay consistent with it, use it naturally when relevant, never quote it or mention a lorebook):\n${pi.loreContext}`:"";
   const condLine=pi.rulebookContext?`\n\nRulebook — the current state of the story's tracked meters. Treat each note as binding for how the characters behave and what happens right now. A note marked PRIORITY outranks the director's note when they conflict. Never mention meters, numbers or levels:\n${pi.rulebookContext}`:"";
   if(isJudge) return `You are an analyst of an interactive story set in ${sl}. Respond ONLY with raw JSON — no markdown, no explanation.${povLine}${memLine}${condLine}${startLine}${loreLine}`;
-  return `You are the narrator of a story set in ${sl}. Plot engine: ${ed}. Tone: ${md}. ${stPersonRule()}\n\nThe person you work with is the story's director. They give short notes: what happens next, or how to write it. You write only story prose — never answer the director, never mention notes or directing, never offer choices or ask what happens next, never break the fourth wall, no game-mechanics language. Use concrete detail and a consistent literary voice. Put dialogue in quotation marks. Bold character names (**Name**) and italicise place names (*Place*) the first time each appears in a passage. Let other characters act on their own motives and keep the story moving. Unless a note says otherwise, end each passage at a natural beat that leaves the story open.${povLine}${memLine}${condLine}${startLine}${loreLine}`;
+  return `You are the narrator of a story set in ${sl}. Plot engine: ${ed}. Tone: ${md}. ${stPersonRule()}\n\nThe person you work with is the story's director. They give short notes: what happens next, or how to write it. You write only story prose — never answer the director, never mention notes or directing, never offer choices or ask what happens next, never break the fourth wall, no game-mechanics language. Use concrete detail and a consistent literary voice. Put dialogue in quotation marks. Bold character names (**Name**) and italicise place names (*Place*) the first time each appears in a passage. Let other characters act on their own motives and keep the story moving. Unless a note says otherwise, end each passage at a natural beat that leaves the story open.${povLine}${memLine}${castLine}${condLine}${startLine}${loreLine}`;
 }
 function playerInfo(extraText){
   const d=(S.player.desc||"").trim();
@@ -4753,6 +4754,7 @@ function playerInfo(extraText){
     memoryContext: buildDynContext(extraText||d),
     rulebookContext: rulebookContextString(),
     startLore: S.startLore,
+    castContext: stCastContext(extraText),
   };
 }
 function stRequest(dir){
@@ -4828,7 +4830,7 @@ async function compactHistory(newHistory){
 
 /* ---- generating, rerolling, undoing ---- */
 function stTakeSnap(dir){
-  return {dir, msgLen:S.msgs.length, history:S.history.slice(), dyn:JSON.parse(JSON.stringify(S.dynLore)),
+  return {dir, msgLen:S.msgs.length, history:S.history.slice(), dyn:JSON.parse(JSON.stringify(S.dynLore)), cast:JSON.parse(JSON.stringify(stCast())),
     rb:S.rbState?JSON.stringify(S.rbState):null, stale:(S.memStale||[]).slice(), memDirty:false};
 }
 function stRestoreSnap(){
@@ -4836,6 +4838,7 @@ function stRestoreSnap(){
   S.msgs=S.msgs.slice(0,sn.msgLen);
   S.history=sn.history.slice();
   S.dynLore={...blankDynLore(),...JSON.parse(JSON.stringify(sn.dyn))};
+  S.cast=stCleanCast(sn.cast); S.castExp={};
   if(sn.rb){ try{ S.rbState=JSON.parse(sn.rb); }catch(e){} }
   S.rbPending=null; S.memStale=(sn.stale||[]).slice(); S.editIdx=null;
 }
@@ -4958,7 +4961,7 @@ async function startGame(){
   const m=S.mood, s=S.setting, e=S.engine;
   gameMounted=false; S.screen="game"; S.msgs=[];
   S.saveTracking={activeSaveId:null,turnsAtSave:0,result:null,message:null};
-  S.history=[]; S.memory=JSON.parse(JSON.stringify(DEFAULT_MEMORY)); S.books=[]; S.dynLore=blankDynLore();
+  S.history=[]; S.memory=JSON.parse(JSON.stringify(DEFAULT_MEMORY)); S.books=[]; S.dynLore=blankDynLore(); S.cast=[]; S.castExp={};
   S.snap=null; S.memStale=[]; S.memOpen=false; S.editIdx=null; S.memBusy=false; S.memMsg=null; S.input="";
   S.lastSaveTurnCount=0; S.player.names=[];
   S.rbState=S.rulebook&&S.rulebook.rb?rbInitState():null; S.rbPending=null; S.rbShown={}; S.lastRbStats=null;
@@ -5049,7 +5052,7 @@ async function generateSetup(which){
 
 /* ---- saves ---- */
 function stSaveExtra(){
-  return {pov:S.pov,person:S.person,len:S.len,updEvery:S.updEvery,memStale:S.memStale,snap:stSnapOk()?S.snap:null,st:1};
+  return {pov:S.pov,person:S.person,len:S.len,updEvery:S.updEvery,memStale:S.memStale,snap:stSnapOk()?S.snap:null,cast:stCast(),st:1};
 }
 function stApplyLoaded(d){
   S.pov={name:isStr(d.pov&&d.pov.name)?d.pov.name.slice(0,80):""};
@@ -5057,6 +5060,7 @@ function stApplyLoaded(d){
   S.len=ST_LEN[d.len]?d.len:"medium";
   S.updEvery=[0,1,2,3,5].includes(Number(d.updEvery))?Number(d.updEvery):1;
   S.memStale=Array.isArray(d.memStale)?d.memStale.filter(isStr).slice(0,3):[];
+  S.cast=stCleanCast(d.cast); S.castExp={};
   S.snap=d.snap&&typeof d.snap==="object"?d.snap:null;
   S.memOpen=false; S.editIdx=null; S.memBusy=false; S.memMsg=null; S.input="";
   if(!S.pov.name&&S.player.names&&S.player.names[0]) S.pov={name:S.player.names[0]};
@@ -5074,9 +5078,10 @@ function validateSave(d){
     const dir=snapRaw.dir&&typeof snapRaw.dir==="object"?snapRaw.dir:null;
     const ok=dir&&["happens","steer","continue"].includes(dir.mode)&&isStr(dir.text)&&Number.isInteger(snapRaw.msgLen)&&isArr(snapRaw.history)&&snapRaw.history.length<=200&&snapRaw.history.every(m=>m&&(m.role==="user"||m.role==="assistant")&&isStr(m.content))&&snapRaw.dyn&&typeof snapRaw.dyn==="object";
     out.snap=ok?{dir:{mode:dir.mode,text:dir.text.slice(0,2000)},msgLen:Math.max(0,snapRaw.msgLen),history:snapRaw.history.map(m=>({role:m.role,content:m.content})),dyn:stCleanDyn(snapRaw.dyn),
-      rb:isStr(snapRaw.rb)&&snapRaw.rb.length<400000?snapRaw.rb:null,stale:isArr(snapRaw.stale)?snapRaw.stale.filter(isStr).slice(0,3):[],memDirty:!!snapRaw.memDirty}:null;
+      cast:stCleanCast(snapRaw.cast),rb:isStr(snapRaw.rb)&&snapRaw.rb.length<400000?snapRaw.rb:null,stale:isArr(snapRaw.stale)?snapRaw.stale.filter(isStr).slice(0,3):[],memDirty:!!snapRaw.memDirty}:null;
   }
   for(const k of ["pov","person","len","updEvery","memStale"]) if(d&&d[k]!==undefined) out[k]=d[k];
+  out.cast=stCleanCast(d&&d.cast);
   return out;
 }
 function stCleanDyn(dl){
@@ -5194,6 +5199,7 @@ function stMemEnt(e,i,b){
   const head=`<div style="display:flex;gap:6px;align-items:center">
     <button data-act="stMemExp" data-i="${i}" aria-expanded="${open}" title="${open?"Collapse":"Open"} this entry" style="flex:1;min-width:0;display:flex;gap:8px;align-items:center;background:none;border:none;color:var(--charClr);font-size:13px;cursor:pointer;padding:3px 4px;outline:none;text-align:left;font-family:inherit"><span style="color:var(--textM);flex-shrink:0">${open?"\u25be":"\u25b8"}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(e.name)}</span><span style="color:var(--textD);font-size:10px;flex-shrink:0">P${e.priority}</span></button>
     <button data-act="stMemPin" data-i="${i}" title="${e.pinned?"Locked: memory updates won't change this entry":"Lock this entry so memory updates leave it alone"}" ${dis} style="background:none;border:1px solid ${e.pinned?"var(--acc)":"var(--bdrM)"};border-radius:4px;color:${e.pinned?"var(--accHi)":"var(--textD)"};cursor:pointer;font-size:11px;padding:2px 7px;outline:none">${e.pinned?"\ud83d\udccc Locked":"Lock"}</button>
+    <button data-act="stMemToChar" data-i="${i}" title="Move this entry to the Characters list" ${dis} style="background:none;border:1px solid var(--bdrM);border-radius:4px;color:var(--textD);cursor:pointer;font-size:11px;padding:2px 7px;outline:none">\u2192 Character</button>
     <button data-act="stMemDel" data-i="${i}" title="Delete entry" ${dis} style="background:none;border:none;color:var(--delClr);font-size:13px;cursor:pointer;padding:2px 6px;outline:none;opacity:0.8">\u2715</button>
   </div>`;
   const body=open?`<div style="display:flex;flex-direction:column;gap:6px;margin:6px 0 0 6px">
@@ -5216,7 +5222,7 @@ function renderMemModalInner(){
   return `<div class="modal-overlay" data-act="stMemBackdrop"><div class="modal-box" id="memBox" style="max-width:720px;gap:10px">
     <div style="display:flex;justify-content:space-between;align-items:center"><span style="color:var(--accHi);font-size:11px;letter-spacing:2px;text-transform:uppercase">◈ Story memory ◈</span>
       <button data-act="stMemClose" style="background:none;border:1px solid var(--bdrM);border-radius:4px;color:var(--textM);cursor:pointer;padding:3px 12px;outline:none">Close</button></div>
-    <div style="font-size:11px;color:var(--textD);line-height:1.5">Everything the narrator remembers. Edit freely: changes apply from the next passage. Locked entries are never rewritten by memory updates.${b?" <em>(Editing is paused while the storyteller works.)</em>":""}</div>
+    <div style="font-size:11px;color:var(--textD);line-height:1.5">Everything the narrator remembers: the story so far and lore entries (places, groups, objects, events), plus up to 12 characters. Edit freely: changes apply from the next passage. Locked items are never rewritten by memory updates.${b?" <em>(Editing is paused while the storyteller works.)</em>":""}</div>
     ${S.memMsg?`<div style="font-size:11px;color:var(--accHi)">${escapeHtml(S.memMsg)}</div>`:""}
     ${S.memStale&&S.memStale.length?`<div style="font-size:11px;color:var(--accHi)">✎ A passage was edited — use “Update memory now” to re-sync.</div>`:""}
     ${lab("Point-of-view character")}
@@ -5227,7 +5233,8 @@ function renderMemModalInner(){
     ${lab(`Story so far (max ${DYN_MAX_STORY} characters)`)}
     <textarea data-mem="story" rows="6" maxlength="${DYN_MAX_STORY}" ${dis} style="width:100%;resize:vertical;font-size:12px">${escapeHtml(d.story||"")}</textarea>
     <label style="font-size:11px;color:var(--textM);display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" data-act="stMemPinStory" ${d.storyPinned?"checked":""} ${dis}/> Lock the summary (memory updates won't rewrite it)</label>
-    ${lab(`Entries (${d.entries.length}/${DYN_MAX_ENTRIES})`)}
+    ${stCastSectionHtml(b)}
+    ${lab(`Lore entries: places, groups, objects, events (${d.entries.length}/${DYN_MAX_ENTRIES})`)}
     <div style="display:flex;flex-direction:column;gap:6px">${ents.length?ents.map(({e,i})=>stMemEnt(e,i,b)).join(""):`<div style="color:var(--textD);font-style:italic;font-size:12px">No entries yet.</div>`}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
       ${smBtnHtml("+ Add entry","stMemAdd",{},b)}
@@ -5246,7 +5253,7 @@ async function stMemNow(opts){
   S.memBusy=true; S.status="narrating"; S.memMsg=null; render(); updateMemModal();
   let r=null; try{ r=await stUpdateMemory(opts); }catch(e){ r={failed:true}; }
   S.memBusy=false; S.status="idle";
-  S.memMsg=r&&r.failed?"The memory update failed — it will retry with the next passage.":r&&r.none?"Nothing to update yet.":`Memory updated: ${r.created} new, ${r.updated} changed${r.skipped?`, ${r.skipped} locked left alone`:""}.`;
+  S.memMsg=r&&r.failed?"The memory update failed — it will retry with the next passage.":r&&r.none?"Nothing to update yet.":`Memory updated: ${r.created} new, ${r.updated} changed${r.cc||r.cu?`; characters: ${r.cc||0} new, ${r.cu||0} changed`:""}${(r.skipped||r.cs)?`, ${(r.skipped||0)+(r.cs||0)} locked left alone`:""}.`;
   if(S.snap) S.snap.memDirty=true;
   render(); updateMemModal(); persistSession();
 }
@@ -5895,6 +5902,197 @@ document.addEventListener("click",e=>{
   if(el){ e.stopPropagation(); e.preventDefault(); if(!el.disabled) saveStory(); }
 },true);
 })();
+/*cast-v1*/
+/* =====================================================================
+   CHARACTERS (Storyteller): a separate, editable cast list (max 12).
+   Story memory ("dynamic lore") keeps the story summary and entries for
+   places, groups, objects, facts, events and threats. Who a character is
+   (looks, role, relationship, status) lives here; what a character DID
+   still goes into the summary and entries, by name.
+   ===================================================================== */
+const ST_STATUSES=["pov","ally","hostile","neutral","unknown","romantic","deceased","other"];
+const ST_STATUS_LABEL={pov:"point of view character"};
+function stStatusLabel(x){ return ST_STATUS_LABEL[x]||x; }
+const ST_CAST_DESC=500, ST_CAST_CTX=3500;
+function stCast(){ if(!Array.isArray(S.cast)) S.cast=[]; return S.cast; }
+function stCleanCast(arr){
+  const seen=new Set(), out=[];
+  for(const c of (Array.isArray(arr)?arr:[])){
+    if(!c||typeof c!=="object") continue;
+    const names=(Array.isArray(c.names)?c.names:[c.name]).filter(x=>typeof x==="string").map(x=>cleanText(x,80).trim()).filter(Boolean);
+    const uniq=[...new Set(names)].slice(0,6); if(!uniq.length) continue;
+    const key=uniq[0].toLowerCase(); if(seen.has(key)) continue; seen.add(key);
+    out.push({names:uniq,role:cleanText(String(c.role||""),120).trim(),status:ST_STATUSES.includes(c.status)?c.status:"unknown",
+      present:c.present!==false&&c.present!==0,desc:cleanText(String(c.desc||""),ST_CAST_DESC).trim(),locked:!!c.locked,
+      turn:Math.max(0,Math.floor(Number(c.turn))||0)});
+    if(out.length>=MAX_CHARS) break;
+  }
+  return out;
+}
+function stNameHit(text,c){
+  const t=String(text||"").toLowerCase();
+  return c.names.some(n=>n&&t.includes(n.toLowerCase()));
+}
+/* What the narrator is told about the cast: everyone in the scene, plus anyone named in the director's note or the last passages. */
+function stCastContext(extra){
+  const cast=stCast(); if(!cast.length) return "";
+  const recent=S.msgs.filter(m=>m.type==="narrator").slice(-2).map(m=>m.text).join(" ")+" "+(extra||"");
+  const pick=cast.filter(c=>c.present||c.locked&&stNameHit(recent,c)||stNameHit(recent,c));
+  pick.sort((a,b)=>(b.present?1:0)-(a.present?1:0));
+  const rows=[]; let used=0;
+  for(const c of pick){
+    const aka=c.names.length>1?` (also called ${c.names.slice(1).join(", ")})`:"";
+    const row=`- ${c.names[0]}${aka}: ${[c.role,c.status!=="unknown"?stStatusLabel(c.status):"",c.present?"in the scene":"not in the scene",c.desc].filter(Boolean).join("; ")}`;
+    if(used+row.length>ST_CAST_CTX) break; rows.push(row); used+=row.length+1;
+  }
+  return rows.join("\n");
+}
+function stCastLabel(c){
+  return `${c.names[0]}${c.names.length>1?` (also: ${c.names.slice(1).join(", ")})`:""} [${c.role||"role unknown"}; ${c.status}; ${c.present?"present":"away"}${c.locked?"; LOCKED":""}] ${c.desc.slice(0,300)}`;
+}
+function stCastEvict(cast,recent){
+  while(cast.length>MAX_CHARS){
+    let idx=-1,best=null;
+    cast.forEach((c,i)=>{ if(c.locked||c.status==="pov") return; const score=(c.present?1e6:0)+(stNameHit(recent,c)?1e5:0)+c.turn; if(best===null||score<best){ best=score; idx=i; } });
+    if(idx<0) idx=cast.length-1; // everything is locked: the newest arrival is the one that does not fit
+    cast.splice(idx,1);
+  }
+}
+
+/* ---- memory update: story summary + lore entries + characters in one call ---- */
+async function stUpdateMemory(opts){
+  opts=opts||{};
+  const d=S.dynLore, cast=stCast();
+  if(!(d.pending||[]).length){
+    const last=[...S.msgs].reverse().find(m=>m.type==="narrator");
+    if(!last) return {created:0,updated:0,none:true};
+    d.pending=[{action:"",text:last.text}];
+  }
+  const items=(opts.reconcile?(S.memStale||[]).map(t=>({action:"(passage edited by the author \u2014 treat this text as canon)",text:t})).concat(d.pending):d.pending);
+  const turns=items.map(p=>`${p.action?`Director's note: ${p.action}\n`:""}Passage: ${String(p.text).slice(0,7000)}`).join("\n\n---\n\n");
+  const rel=loreSelect(d,turns,3000).ctx;
+  const locked=d.entries.filter(e=>e.pinned).map(e=>e.name);
+  const lockedC=cast.filter(c=>c.locked).map(c=>c.names[0]);
+  const stat=S.lorebook?S.lorebook.entries.map(e=>e.name).join(", "):"none";
+  const storyRule=d.storyPinned?`The story summary is LOCKED by the author: do not return a "story" field.`:`"story": the full updated summary of the story so far, at most ${DYN_MAX_STORY} characters, condensing older material to make room for new events. Say what characters did, by name; do not describe who they are.`;
+  const prompt=`You maintain the long-term memory of a story the user directs. Update it from the new passage(s) below. The point-of-view character is ${povRef()}; do not list them under characters.\n\nStory so far:\n${d.story||"(empty)"}\n\nExisting entry names: ${d.entries.map(e=>e.name).join(", ")||"none"}\nLocked entries (written by the author \u2014 never return these): ${locked.join(", ")||"none"}\n\nRelevant existing entries:\n${rel||"none"}\n\nStatic world lore already known (do not duplicate): ${stat}\n\nKnown characters (up to ${MAX_CHARS} are tracked):\n${cast.map(stCastLabel).join("\n")||"none"}\nLocked characters (written by the author \u2014 never return these): ${lockedC.join(", ")||"none"}\n\n${opts.reconcile?"The author edited the passage(s) marked below. Correct any memory that contradicts them.\n\n":""}New passage(s):\n${turns}\n\nReturn ONLY raw JSON: {${d.storyPinned?"":`"story":"...",`}"entries":[{"name":"short unique name","keys":["words that should trigger this entry","..."],"content":"at most ${DYN_MAX_ENTRY} characters","priority":1-10}],"characters":[{"name":"primary name as used in the passages","aka":["other names or titles"],"role":"short, stable: occupation or abilities","status":"ally|hostile|neutral|unknown|romantic|deceased|pov|other","present":true,"desc":"at most ${ST_CAST_DESC} characters: appearance, manner, relationship to ${povRef()}, what they want, current situation","replaces":"earlier name of the same person, only if they were unnamed or named differently before"}]}\n${storyRule}\nEntries: only places, groups, objects, facts, events, promises and threats that are new or changed (priority 1 = always important, 10 = minor). Do NOT write entries about individual characters: who they are belongs in "characters". When a character does something that matters, record the event in the story summary or in the relevant entry, naming them (for example "Mira betrayed the guild at the harbour"), without describing them.\nCharacters: every named person or creature who matters and is not ${povRef()}. Use status "pov" only if the narration has clearly switched to telling the story from that character's point of view. Return only those that are new or changed. "present" means they are in the scene at the end of the passage(s). Leave out anything unchanged.\nInclude only entries and characters that are new or changed.`;
+  let p=null;
+  try{ p=parseJSON(await callClaude([{role:"user",content:prompt}],"Respond ONLY with raw JSON, no markdown.",3600),null); }catch(e){}
+  if(!p||typeof p!=="object") return {created:0,updated:0,failed:true};
+  d.pending=[];
+  if(opts.reconcile) S.memStale=[];
+  let created=0,updated=0,skipped=0,cc=0,cu=0,cs=0;
+  if(!d.storyPinned&&typeof p.story==="string"&&p.story.trim()) d.story=p.story.trim().slice(0,DYN_MAX_STORY);
+  for(const r of (Array.isArray(p.entries)?p.entries:[])){
+    const name=String((r&&r.name)||"").trim().slice(0,100), content=String((r&&r.content)||"").trim().slice(0,DYN_MAX_ENTRY);
+    if(!name||!content) continue;
+    const keys=[...new Set([name,...(Array.isArray(r.keys)?r.keys:[])].map(k=>String(k).trim().slice(0,64)).filter(Boolean))].slice(0,12);
+    const e={name,keys,content,priority:Math.min(10,Math.max(1,Math.round(Number(r.priority))||5)),turn:d.turn};
+    const i=d.entries.findIndex(x=>x.name.toLowerCase()===name.toLowerCase());
+    if(i>=0){ if(d.entries[i].pinned){ skipped++; continue; } d.entries[i]=e; updated++; } else { d.entries.push(e); created++; }
+  }
+  if(d.entries.length>DYN_MAX_ENTRIES){
+    const keep=d.entries.filter(e=>e.pinned), rest=d.entries.filter(e=>!e.pinned).sort((a,b)=>b.priority-a.priority||a.turn-b.turn);
+    d.entries=[...keep,...rest.slice(Math.max(0,rest.length-Math.max(0,DYN_MAX_ENTRIES-keep.length)))];
+  }
+  /* characters */
+  const povLow=povName().toLowerCase(), low=s=>String(s||"").trim().toLowerCase();
+  const recent=items.map(x=>x.text).join(" ");
+  for(const r of (Array.isArray(p.characters)?p.characters:[])){
+    if(!r||typeof r!=="object") continue;
+    const name=cleanText(String(r.name||""),80).trim(); if(!name) continue;
+    const aka=(Array.isArray(r.aka)?r.aka:[]).filter(x=>typeof x==="string").map(x=>cleanText(x,80).trim()).filter(Boolean);
+    if(povLow&&[name,...aka].some(n=>low(n)===povLow)) continue;
+    const repl=low(r.replaces);
+    const idx=cast.findIndex(c=>c.names.some(n=>low(n)===low(name))||(repl&&c.names.some(n=>low(n)===repl)));
+    const prior=idx>=0?cast[idx]:null;
+    if(prior&&prior.locked){ cs++; continue; }
+    const renamed=prior&&repl&&!prior.names.some(n=>low(n)===low(name));
+    const names=[...new Set(renamed?[name,...aka,...prior.names]:[...(prior?prior.names:[]),name,...aka])].slice(0,6);
+    const entry={names:renamed?[name,...names.filter(n=>n!==name)]:names,
+      role:cleanText(String(r.role||(prior&&prior.role)||""),120).trim(),
+      status:ST_STATUSES.includes(r.status)?r.status:(prior?prior.status:"unknown"),
+      present:r.present===undefined?(prior?prior.present:true):!!r.present,
+      desc:cleanText(String(r.desc||(prior&&prior.desc)||""),ST_CAST_DESC).trim(),locked:false,turn:d.turn};
+    if(prior){ cast[idx]=entry; cu++; } else { cast.push(entry); cc++; }
+  }
+  stCastEvict(cast,recent);
+  return {created,updated,skipped,cc,cu,cs};
+}
+
+/* ---- the Characters section of the memory editor ---- */
+function stCastCard(c,i,b){
+  const open=!!(S.castExp&&S.castExp[i]), dis=b?"disabled":"";
+  const chips=`<span style="color:var(--textD);font-size:10px;flex-shrink:0;margin-left:auto">${escapeHtml([c.status!=="unknown"?(c.status==="pov"?"POV":c.status):"",c.present?"in scene":""].filter(Boolean).join(" \u00b7 "))}</span>`;
+  const head=`<div style="display:flex;gap:6px;align-items:center">
+    <button data-act="stCastExp" data-i="${i}" aria-expanded="${open}" title="${open?"Collapse":"Open"} this character" style="flex:1;min-width:0;display:flex;gap:8px;align-items:center;background:none;border:none;color:var(--charClr);font-size:13px;cursor:pointer;padding:3px 4px;outline:none;text-align:left;font-family:inherit"><span style="color:var(--textM);flex-shrink:0">${open?"\u25be":"\u25b8"}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(c.names[0])}</span>${chips}</button>
+    <button data-act="stCastLock" data-i="${i}" title="${c.locked?"Locked: memory updates won't change this character":"Lock this character so memory updates leave it alone"}" ${dis} style="background:none;border:1px solid ${c.locked?"var(--acc)":"var(--bdrM)"};border-radius:4px;color:${c.locked?"var(--accHi)":"var(--textD)"};cursor:pointer;font-size:11px;padding:2px 7px;outline:none">${c.locked?"\ud83d\udccc Locked":"Lock"}</button>
+    <button data-act="stCastDel" data-i="${i}" title="Delete character" ${dis} style="background:none;border:none;color:var(--delClr);font-size:13px;cursor:pointer;padding:2px 6px;outline:none;opacity:0.8">\u2715</button>
+  </div>`;
+  const fl=t=>`<label style="font-size:10px;color:var(--textD)">${t}</label>`;
+  const body=open?`<div style="display:flex;flex-direction:column;gap:6px;margin:6px 0 0 6px">
+    ${fl("Name")}<input type="text" data-mem="c.name" data-i="${i}" value="${attr(c.names[0])}" maxlength="80" ${dis} style="padding:4px 8px;font-size:13px"/>
+    ${fl("Also called (comma-separated: nicknames, titles, earlier names)")}<input type="text" data-mem="c.aka" data-i="${i}" value="${attr(c.names.slice(1).join(", "))}" ${dis} style="padding:4px 8px;font-size:12px"/>
+    ${fl("Role")}<input type="text" data-mem="c.role" data-i="${i}" value="${attr(c.role)}" maxlength="120" placeholder="occupation, abilities" ${dis} style="padding:4px 8px;font-size:12px"/>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--textM)">
+      <label style="display:flex;gap:6px;align-items:center">Status <select data-mem="c.status" data-i="${i}" ${dis} style="background:var(--iBg);border:1px solid var(--bdrM);border-radius:4px;color:var(--text);padding:3px 6px">${ST_STATUSES.map(s=>`<option value="${s}"${c.status===s?" selected":""}>${stStatusLabel(s)}</option>`).join("")}</select></label>
+      <label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" data-act="stCastPresent" data-i="${i}" ${c.present?"checked":""} ${dis}/> In the scene now</label>
+    </div>
+    ${fl(`Description (${c.desc.length}/${ST_CAST_DESC}): appearance, manner, relationship, goals, situation`)}<textarea data-mem="c.desc" data-i="${i}" rows="4" maxlength="${ST_CAST_DESC}" ${dis} style="width:100%;resize:vertical;font-size:12px">${escapeHtml(c.desc)}</textarea>
+  </div>`:"";
+  return `<div style="border:1px solid var(--bdr);border-radius:5px;padding:6px 8px">${head}${body}</div>`;
+}
+function stCastSectionHtml(b){
+  const cast=stCast(), full=cast.length>=MAX_CHARS;
+  const order=cast.map((c,i)=>({c,i})).sort((a,z)=>(z.c.status==="pov"?1:0)-(a.c.status==="pov"?1:0)||(z.c.locked?1:0)-(a.c.locked?1:0)||(z.c.present?1:0)-(a.c.present?1:0)||a.c.names[0].localeCompare(z.c.names[0]));
+  return `<div class="panel-label" style="margin-top:4px">Characters (${cast.length}/${MAX_CHARS})</div>
+    <div style="font-size:10px;color:var(--textD);line-height:1.5">Who the people in the story are. The narrator is told about everyone in the scene and anyone named in the last passages or your note. Memory updates add and refresh characters; locked ones are left alone. When the list is full, the oldest unlocked character who is not in the scene is replaced.</div>
+    <div style="display:flex;flex-direction:column;gap:6px">${order.length?order.map(({c,i})=>stCastCard(c,i,b)).join(""):`<div style="color:var(--textD);font-style:italic;font-size:12px">No characters yet.</div>`}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${smBtnHtml("+ Add character","stCastAdd",{},b||full)}</div>`;
+}
+let _stMemInputBase=stMemInput;
+stMemInput=function(el){
+  const k=el.dataset.mem||"";
+  if(k.slice(0,2)!=="c.") return _stMemInputBase(el);
+  const c=stCast()[parseInt(el.dataset.i,10)]; if(!c) return;
+  if(k==="c.name"){ const v=cleanText(el.value,80); if(v.trim()) c.names[0]=v; }
+  else if(k==="c.aka") c.names=[c.names[0],...[...new Set(el.value.split(",").map(x=>cleanText(x,80).trim()).filter(x=>x&&x.toLowerCase()!==c.names[0].toLowerCase()))].slice(0,5)];
+  else if(k==="c.role") c.role=cleanText(el.value,120);
+  else if(k==="c.status"){ if(ST_STATUSES.includes(el.value)) c.status=el.value; }
+  else if(k==="c.desc") c.desc=cleanText(el.value,ST_CAST_DESC);
+  else return;
+  if(S.snap) S.snap.memDirty=true;
+  stPersistSoon();
+};
+function stMemToChar(i){
+  const d=S.dynLore, e=d.entries[i]; if(!e||busy()) return;
+  const cast=stCast();
+  if(cast.length>=MAX_CHARS){ S.memMsg=`The Characters list is full (${MAX_CHARS}). Remove one first.`; updateMemModal(); return; }
+  const names=[...new Set([e.name,...(e.keys||[])])].map(x=>cleanText(x,80).trim()).filter(Boolean).slice(0,6);
+  cast.push({names,role:"",status:"unknown",present:false,desc:cleanText(e.content,ST_CAST_DESC).trim(),locked:!!e.pinned,turn:d.turn});
+  d.entries.splice(i,1); S.memExp={}; S.castExp={[cast.length-1]:true};
+  S.memMsg=`Moved "${e.name}" to Characters.`;
+  if(S.snap) S.snap.memDirty=true;
+  updateMemModal(); updateSaveBar(); persistSession();
+}
+document.addEventListener("DOMContentLoaded",function(){
+  const app=document.getElementById("app");
+  app.addEventListener("click",function(e){
+    const el=e.target.closest("[data-act]"); if(!el) return;
+    const act=el.dataset.act; if(!act||act.slice(0,6)!=="stCast"&&act!=="stMemToChar") return;
+    const i=parseInt(el.dataset.i,10), cast=stCast(); if(busy()&&act!=="stCastExp") return;
+    if(!S.castExp) S.castExp={};
+    switch(act){
+      case "stCastExp": S.castExp[i]=!S.castExp[i]; updateMemModal(); break;
+      case "stCastLock": if(cast[i]){ cast[i].locked=!cast[i].locked; if(S.snap) S.snap.memDirty=true; updateMemModal(); persistSession(); } break;
+      case "stCastPresent": if(cast[i]){ cast[i].present=!!el.checked; if(S.snap) S.snap.memDirty=true; persistSession(); } break;
+      case "stCastDel": if(cast[i]){ cast.splice(i,1); S.castExp={}; if(S.snap) S.snap.memDirty=true; updateMemModal(); persistSession(); } break;
+      case "stCastAdd": if(cast.length<MAX_CHARS){ cast.push({names:["New character"],role:"",status:"unknown",present:false,desc:"",locked:true,turn:S.dynLore.turn||0}); S.castExp={[cast.length-1]:true}; if(S.snap) S.snap.memDirty=true; updateMemModal(); persistSession(); } break;
+      case "stMemToChar": stMemToChar(i); break;
+    }
+  });
+});
+
 </script>
 </body>
 </html>

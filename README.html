@@ -78,6 +78,7 @@ footer a { color: var(--textM); }
     <h1>The Woven Fate</h1>
     <p class="tagline">An AI-narrated, text-based RPG that runs entirely in your browser, plus the tools for preparing, editing, and testing the lorebooks and rulebooks that feed it.</p>
   </header>
+
 <p>Everything here is a <strong>single, self-contained HTML file</strong>. There is no build step, no server, and nothing to install. Download a file and open it in a modern browser. <code>index.html</code> is a start page that links to everything.</p>
 <h2 id="contents">Contents</h2>
 <ul>
@@ -289,7 +290,7 @@ footer a { color: var(--textM); }
 <li>Your current <strong>quest</strong> and completed quests</li>
 <li><strong>Key items</strong> and <strong>general items</strong> (gained and lost)</li>
 <li><strong>Tools of the Trade</strong>, a baseline kit derived from your character</li>
-<li><strong>Characters</strong> you meet, including role, status (ally, hostile, romantic, and so on), aliases, and merges</li>
+<li><strong>Characters</strong> you meet, including role, status (ally, hostile, romantic, and so on, or <strong>player</strong> for the character you play, which is never dropped when the list is full), aliases, and merges</li>
 </ul>
 <p>Your character's physical and emotional state (health, fatigue, trust, and anything else you define) is handled by the <strong>rulebook</strong>, shown as meters above the story. See <a href="#rulebooks">Rulebooks</a>.</p>
 <h3 id="other-features">Other features</h3>
@@ -370,7 +371,10 @@ footer a { color: var(--textM); }
 <li>Reroll and Undo are available only for the most recent passage. If you edited the memory since, you are asked before it is rewound.</li>
 </ul>
 <h3 id="the-memory-editor">The memory editor</h3>
-<p><strong>Memory</strong> (in the bar above the story) opens everything the narrator remembers, all editable: the point-of-view character, the starting lore, the story-so-far summary, and every dynamic entry (name, trigger words, content, importance). Click an entry's name to open or close it. You can add or delete entries, and <strong>Lock</strong> an entry (or the summary) so memory updates never rewrite it. Entries you add by hand are locked automatically. <strong>Update memory now</strong> runs an update on demand.</p>
+<p><strong>Memory</strong> (in the bar above the story) opens everything the narrator remembers, all editable: the point-of-view character, the starting lore, the story-so-far summary, the <strong>Characters</strong> list, and every lore entry (name, trigger words, content, importance). Click an entry's name to open or close it. You can add or delete entries, and <strong>Lock</strong> an entry (or the summary) so memory updates never rewrite it. Entries you add by hand are locked automatically. <strong>Update memory now</strong> runs an update on demand.</p>
+<p><strong>Characters</strong> are kept separately from the lore, as in the other two games, but with editable fields. The list tracks up to <strong>12</strong> characters other than the point-of-view character. Each has a name, other names (nicknames, titles, earlier names), a role, a status (point of view character, ally, hostile, neutral, unknown, romantic, deceased, other), an "in the scene now" tick, and a description of up to 500 characters (appearance, manner, relationship, goals, situation). The narrator is always told about the characters in the scene, plus anyone named in the last two passages or your note.</p>
+<p>The <strong>point of view character</strong> status is for a character the story is told from. It is used if the story switches viewpoint, or if you want to mark one yourself. These characters are listed first and are never replaced when the list is full.</p>
+<p>The same memory update that refreshes the summary adds and updates characters. Lore entries (still up to 800 characters each, with the same summary and budget limits) now cover places, groups, objects, events, promises and threats. They no longer describe who a character is, but the summary and entries still say what characters <em>did</em>, by name. <strong>Lock</strong> a character to stop updates from changing it (characters you add by hand are locked automatically). When the list is full, a new character replaces the oldest unlocked one who is not in the scene. If every character is locked, new ones are not added. For an existing story, <strong>→ Character</strong> on a lore entry moves it into the list. Reroll, Undo and saves cover characters too.</p>
 <p>Memory update frequency is a setting: after every passage (default), every 2, 3, or 5 passages (several passages are summarised in one call), or manual only. A failed update is retried with the next one.</p>
 <h3 id="rulebooks">Rulebooks</h3>
 <p>Rulebooks work as in the other games, as directions to the narrator that depend on state: the passage of time, a mood meter, things that happen at a threshold. They are <strong>optional</strong> here: no rulebook is loaded by default, and the Rulebook dialog has a <strong>Remove</strong> button. The rulebook reads your note (for keyword and AI rules) and the previous passage.</p>
