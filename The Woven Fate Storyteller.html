@@ -216,7 +216,7 @@ const CONTEXT_EVENTS_LIMIT=10, CONTEXT_ACTS_LIMIT=3;
 let SAVE_SIZE_LIMIT_BYTES=50000000; // lowered to 4.8 MB if only localStorage is available
 const BOOK_SUGGEST_ACTS=1, BOOK_SUGGEST_EVENTS=12;
 const AUTOSAVE_ID="autosave", AUTOSAVE_INTERVAL=5;
-const APP_VERSION="v1.4-storyteller";
+const APP_VERSION="v1.5-storyteller";
 
 const API_CONFIG = {
   defaultUrl: "https://api.anthropic.com/v1/messages",
@@ -751,8 +751,9 @@ async function callClaude(messages,system,maxTokens){
   const model = (target.model && target.model.trim()) || providerDef.defaultModel;
   const endpoint = resolveEndpointUrl(target.url, providerDef, model);
   const {headers, body} = providerDef.buildRequest({
-    apiKey: target.key, model, messages, system, maxTokens: maxTokens||API_CONFIG.maxTokens, url: endpoint,
+    apiKey: target.key, model, messages, system, maxTokens: stBudget(maxTokens||API_CONFIG.maxTokens,target,providerDef,model), url: endpoint,
   });
+  stThinkTweak(body,target,providerDef,model,endpoint);
 
   const _t0=Date.now();
   let res, retried=0;
@@ -802,7 +803,8 @@ async function callClaude(messages,system,maxTokens){
   if(!res.ok){
     throw new Error(`"${target.name}" returned HTTP ${res.status} with an unrecognized response shape`);
   }
-  const text = providerDef.parseText(data);
+  const text = providerDef.parseText(data); window._ccCut=stopCut(data);
+  if((typeof text!=="string"||!text)&&window._ccCut){ const ce=new Error("The reply hit the output limit before any text was written."); ce.cutEmpty=true; throw ce; }
   if(typeof text!=="string" || !text) throw new Error(`Empty or unrecognized response from "${target.name}" (check the Service Type is set correctly)`);
   S.dbgAcc.calls++; S.dbgAcc.ms+=Date.now()-_t0;
   return text;
@@ -1002,7 +1004,7 @@ const S = {
   settingsOpen: false,
   settingsMode: "list", // "list" | "form"
   editingTargetId: null, // null while adding a brand-new target
-  targetForm: {name:"", url:API_CONFIG.defaultUrl, provider:"anthropic", model:"", key:"", minDelay:""},
+  targetForm: {name:"", url:API_CONFIG.defaultUrl, provider:"anthropic", model:"", key:"", minDelay:"", thinking:"auto"},
   apiKeyVisible: false,
   mood: null,
   setting: null,
@@ -1073,10 +1075,10 @@ function addOrUpdateTarget(id, name, url, provider, model, key, minDelay){
   const trimmedKey = (key||"").trim();
   const md = parseMinDelay(minDelay);
   if(id){
-    S.apiTargets = S.apiTargets.map(t => t.id===id ? {...t, name:trimmedName, url:trimmedUrl, provider:trimmedProvider, model:trimmedModel, key:trimmedKey, minDelayMs:md} : t);
+    S.apiTargets = S.apiTargets.map(t => t.id===id ? {...t, name:trimmedName, url:trimmedUrl, provider:trimmedProvider, model:trimmedModel, key:trimmedKey, minDelayMs:md, thinking:thinkModeForm()} : t);
     return id;
   }
-  const newTarget = {id:newId(), name:trimmedName, url:trimmedUrl, provider:trimmedProvider, model:trimmedModel, key:trimmedKey, minDelayMs:md};
+  const newTarget = {id:newId(), name:trimmedName, url:trimmedUrl, provider:trimmedProvider, model:trimmedModel, key:trimmedKey, minDelayMs:md, thinking:thinkModeForm()};
   S.apiTargets = [...S.apiTargets, newTarget];
   return newTarget.id;
 }
@@ -3671,6 +3673,9 @@ function renderSettingsModalHtml(){
       <label style="font-size:10px;color:var(--textD);letter-spacing:1px;text-transform:uppercase">Min. delay between requests <span style="text-transform:none;opacity:0.8">(ms, optional)</span></label>
       <input id="targetDelayInput" type="number" min="0" max="60000" step="100" inputmode="numeric" autocomplete="off" placeholder="${attr(String(API_DEFAULT_GAP_MS[S.targetForm.provider]||0))} (default for this service)" value="${attr(S.targetForm.minDelay||"")}" style="width:100%;box-sizing:border-box;font-size:13px"/>
       <div style="font-size:10px;color:var(--textD);margin-top:-4px">Spaces this API's requests apart. Raise it if a free tier keeps answering "rate limited"; 0 disables spacing. Busy/rate-limit replies are retried automatically either way.</div>
+      <label style="font-size:10px;color:var(--textD);letter-spacing:1px;text-transform:uppercase">Thinking <span style="text-transform:none;opacity:0.8">(for reasoning models)</span></label>
+      <select id="targetThinkInput" style="width:100%;box-sizing:border-box;font-size:13px;padding:8px 10px;background:var(--iBg);border:1px solid var(--bdrM);border-radius:4px;color:var(--text)">${[["auto","Automatic (extra room for reasoning models)"],["low","Low effort (shorter reasoning, less cut-off risk)"],["none","Leave alone (no extra room)"]].map(([v,l])=>`<option value="${v}"${(S.targetForm.thinking||"auto")===v?" selected":""}>${l}</option>`).join("")}</select>
+      <div style="font-size:10px;color:var(--textD);margin-top:-4px">Reasoning tokens count toward the output limit, which can cut a passage off mid-sentence. Automatic adds room for models that reason, and a reply that still hits the limit is continued or retried. Low effort also asks the service for less reasoning where it supports that.</div>
       <label style="font-size:10px;color:var(--textD);letter-spacing:1px;text-transform:uppercase">API Key <span style="text-transform:none;opacity:0.8">(optional)</span></label>
       <div style="display:flex;gap:6px">
         <input id="targetKeyInput" type="${S.apiKeyVisible?"text":"password"}" autocomplete="off" spellcheck="false" placeholder="leave blank if not required" value="${attr(S.targetForm.key)}" style="flex:1;box-sizing:border-box;font-size:13px"/>
@@ -3719,7 +3724,7 @@ function updateSettingsModal(){
 }
 function blankTargetForm(){
   const url = API_CONFIG.defaultUrl;
-  return {name:"", url, provider: detectProviderId(url) || "", model:"", key:"", minDelay:"", _lastDetectedUrl:url};
+  return {name:"", url, provider: detectProviderId(url) || "", model:"", key:"", minDelay:"", thinking:"auto", _lastDetectedUrl:url};
 }
 function openSettingsModal(){
   S.settingsOpen = true;
@@ -3737,7 +3742,7 @@ function openEditTargetForm(id){
   const t=S.apiTargets.find(x=>x.id===id);
   if(!t) return;
   S.settingsMode="form"; S.editingTargetId=id;
-  S.targetForm={name:t.name, url:t.url, provider:t.provider||"", model:t.model||"", key:t.key, minDelay:(typeof t.minDelayMs==="number"?String(t.minDelayMs):""), _lastDetectedUrl:t.url};
+  S.targetForm={name:t.name, url:t.url, provider:t.provider||"", model:t.model||"", key:t.key, minDelay:(typeof t.minDelayMs==="number"?String(t.minDelayMs):""), thinking:(THINK_MODES.includes(t.thinking)?t.thinking:"auto"), _lastDetectedUrl:t.url};
   updateSettingsModal();
   setTimeout(()=>{ const el=document.getElementById("targetNameInput"); if(el) el.focus(); },30);
 }
@@ -4635,6 +4640,8 @@ document.addEventListener("DOMContentLoaded", function(){
       S.targetForm.model = e.target.value;
     } else if(e.target.id==="targetDelayInput"){
       S.targetForm.minDelay = e.target.value;
+    } else if(e.target.id==="targetThinkInput"){
+      S.targetForm.thinking = e.target.value;
     }
   });
 
@@ -6092,6 +6099,123 @@ document.addEventListener("DOMContentLoaded",function(){
     }
   });
 });
+
+
+/*think-v1*/
+/* =====================================================================
+   THINKING MODELS: output-limit handling.
+   Reasoning tokens count against the output limit on many services, so a
+   thinking model can run out of room mid-passage. This layer (1) gives
+   thinking models headroom, (2) optionally asks for low reasoning effort,
+   (3) reads the stop reason and, if a reply hit the limit, retries or
+   asks the model to continue, and (4) as a last resort trims to the last
+   whole sentence and says so.
+   ===================================================================== */
+const THINK_MODES=["auto","low","none"];
+const THINK_HEADROOM={auto:6000,low:1500,none:0};
+function stIsThinkingModel(model){
+  return /gemini-(2\.5|[3-9])|thinking|reason|(^|[\/\-:])r1(\b|-)|(^|[\/\-])o[134](-|$|\b)|gpt-5|grok-(3-mini|4)|qwen3|qwq|magistral|gpt-oss/i.test(String(model||""));
+}
+function thinkModeOf(t){ return t&&THINK_MODES.includes(t.thinking)?t.thinking:"auto"; }
+function thinkModeForm(){ return S.targetForm&&THINK_MODES.includes(S.targetForm.thinking)?S.targetForm.thinking:"auto"; }
+function stBudget(max,target,pd,model){
+  window._ccCut=false; window._ccTweaked=false;
+  const mode=thinkModeOf(target);
+  if(!stIsThinkingModel(model)||!THINK_HEADROOM[mode]) return max;
+  return Math.min(Math.max(max,32000),max+THINK_HEADROOM[mode]);
+}
+function stThinkTweak(body,target,pd,model,endpoint){
+  if(thinkModeOf(target)!=="low"||window._ccNoTweak||(window._ccBadTweak||{})[target.id]||!stIsThinkingModel(model)) return;
+  const m=String(model||"").toLowerCase(); let did=false;
+  if(pd.id==="gemini"){
+    if(body.generationConfig){
+      if(/gemini-3/.test(m)){ body.generationConfig.thinkingConfig={thinkingLevel:"low"}; did=true; }
+      else if(/gemini-2\.5-pro/.test(m)){ body.generationConfig.thinkingConfig={thinkingBudget:128}; did=true; }
+      else if(/gemini-2\.5/.test(m)){ body.generationConfig.thinkingConfig={thinkingBudget:0}; did=true; }
+    } else if(body.generation_config&&/gemini-3/.test(m)){ body.generation_config.thinking_level="low"; did=true; }
+  } else if(pd.id==="openai"&&/^(o\d|gpt-5)/.test(m)){ body.reasoning_effort="low"; did=true; }
+  else if(pd.id==="openrouter"){ body.reasoning={effort:"low"}; did=true; }
+  else if(pd.id==="xai"&&/grok-3-mini/.test(m)){ body.reasoning_effort="low"; did=true; }
+  else if(pd.id==="groq"&&/gpt-oss/.test(m)){ body.reasoning_effort="low"; did=true; }
+  if(did) window._ccTweaked=true;
+}
+function stopCut(data){
+  try{
+    if(!data||typeof data!=="object") return false;
+    if(data.stop_reason==="max_tokens") return true;
+    const ch=data.choices&&data.choices[0]; if(ch&&(ch.finish_reason==="length"||ch.finish_reason==="max_tokens")) return true;
+    const cd=data.candidates&&data.candidates[0]; if(cd&&/MAX_TOKENS/i.test(String(cd.finishReason||""))) return true;
+    if(data.status==="incomplete"||(data.incomplete_details&&data.incomplete_details.reason)) return true;
+    if(/max.?(output.?)?tokens/i.test(String(data.finish_reason||data.finishReason||data.stop_reason||""))) return true;
+  }catch(e){}
+  return false;
+}
+const _ccCore=callClaude;
+async function ccOnce(messages,system,maxTokens){
+  window._ccNoTweak=false;
+  try{ return await _ccCore(messages,system,maxTokens); }
+  catch(e){
+    const t=typeof activeTarget==="function"?activeTarget():null;
+    if(e&&!e.cutEmpty&&window._ccTweaked&&t&&/think|reasoning|effort|budget|unknown (name|field)|unrecognized|not supported|invalid.?argument|invalid request/i.test(String(e.message))){
+      (window._ccBadTweak=window._ccBadTweak||{})[t.id]=true;
+      window._ccNoTweak=true;
+      try{ return await _ccCore(messages,system,maxTokens); } finally{ window._ccNoTweak=false; }
+    }
+    throw e;
+  }
+}
+function ccIsJson(system,messages){
+  const last=messages&&messages.length?String(messages[messages.length-1].content||""):"";
+  return /raw JSON|only (valid )?json|respond only with/i.test(String(system||""))||/ONLY raw JSON|Return ONLY (valid )?JSON/i.test(last);
+}
+function ccJoin(a,b){
+  for(let k=Math.min(120,a.length,b.length);k>=6;k--){ if(a.endsWith(b.slice(0,k))){ b=b.slice(k); break; } }
+  if(/^\s/.test(b)||/\s$/.test(a)||/^[.,;:!?)\]"'\u201d\u2019\u2014\-*_]/.test(b)) return a+b;
+  if(/\w$/.test(a)&&/^\w/.test(b)) return a+" "+b;
+  return a+b;
+}
+function ccTrim(text){
+  const re=/[.!?\u2026]["'\u201d\u2019)\]*_]*(?=\s|$)/g; let m,last=-1;
+  while((m=re.exec(text))) last=m.index+m[0].length;
+  if(last<text.length*0.5) return text;
+  let t=text.slice(0,last).trimEnd();
+  if(((t.match(/\*\*/g)||[]).length)%2) t+="**";
+  return t;
+}
+function ccNote(msg){ try{ apiRetryNote(msg); setTimeout(()=>{ try{ apiRetryNote(""); }catch(e){} },9000); }catch(e){} }
+const CC_CONT="[Your last reply was cut off by the output limit. Continue from exactly where it stopped, with no repetition, preamble or commentary. Write only the rest.]";
+callClaude=async function(messages,system,maxTokens){
+  const base=maxTokens||API_CONFIG.maxTokens;
+  const json=ccIsJson(system,messages);
+  let text,cut=false;
+  try{ text=await ccOnce(messages,system,base); cut=!!window._ccCut; }
+  catch(e){
+    if(!e||!e.cutEmpty) throw e;
+    try{ text=await ccOnce(messages,system,Math.min(32000,base*2+6000)); cut=!!window._ccCut; }
+    catch(e2){
+      if(e2&&e2.cutEmpty) throw new Error("The model spent its entire output limit thinking and wrote nothing. In Settings, set this API's Thinking to \u201cLow effort\u201d, or choose a model that thinks less.");
+      throw e2;
+    }
+  }
+  if(!cut) return text;
+  if(json){
+    try{ const t2=await ccOnce(messages,system,Math.min(32000,base*2+2000)); return (!window._ccCut||t2.length>text.length)?t2:text; }catch(e){ return text; }
+  }
+  let out=text,n=0;
+  while(cut&&n<2){
+    n++;
+    let more="";
+    try{ more=await ccOnce([...messages,{role:"assistant",content:out},{role:"user",content:CC_CONT}],system,base); cut=!!window._ccCut; }
+    catch(e){ break; }
+    if(!more||!more.trim()) break;
+    out=ccJoin(out,more);
+  }
+  if(cut){
+    out=ccTrim(out);
+    ccNote("A reply hit the model's output limit and was trimmed to the last full sentence. Try this API's Thinking setting \u201cLow effort\u201d in Settings.");
+  }
+  return out;
+};
 
 </script>
 </body>

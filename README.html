@@ -216,9 +216,17 @@ footer a { color: var(--textM); }
 <li><strong>Space requests per API target.</strong> Each target has an optional <strong>Min. delay between requests</strong> (ms). Left blank, it defaults to about 1 s for Mistral, Gemini, and Groq, and to 0 for everything else. Enter <code>0</code> to switch spacing off, or a higher number if a free tier keeps saying "rate limited".</li>
 <li><strong>Retry automatically</strong> on 429, 502, 503, and 504 (up to 4 times, honouring <code>Retry-After</code>, otherwise backing off from 1.5 s), and once on 500. A small notice shows while a retry is waiting.</li>
 <li><strong>Read Mistral-style error bodies</strong>, so you see the provider's real message.</li>
-<li><strong>Repair imperfect JSON.</strong> Replies from smaller models are cleaned up (stray fences, prose around the JSON, raw line breaks in strings, replies cut off by the token limit) before the game gives up. Character gear returned as a list is accepted too.</li>
-<li><strong>Strip markdown from lore</strong> before it is sent to the model (<code>*</code>, <code>**</code>, <code>_</code>, backticks), which saves tokens. Turn it off with <strong>Strip markdown from lore</strong> in the Settings hub. Stored lore is never changed.</li>
 </ul>
+<h3 id="thinking-reasoning-models">Thinking (reasoning) models</h3>
+<p>Reasoning tokens usually count toward the output limit, so a thinking model can run out of room in the middle of a passage. Each API target has a <strong>Thinking</strong> setting for this:</p>
+<ul>
+<li><strong>Automatic</strong> (default): reasoning models (Gemini 2.5 and later, o-series, GPT-5, Grok 4, DeepSeek reasoner and R1, Qwen3, and similar names) get extra output room on top of what the passage needs.</li>
+<li><strong>Low effort</strong>: asks the service for less reasoning where it supports that (Gemini 2.5 and 3, OpenAI o-series and GPT-5, OpenRouter, Grok 3 mini, gpt-oss on Groq), with a smaller amount of extra room. If the service rejects the setting, the game retries without it and stops sending it for that target until you reload.</li>
+<li><strong>Leave alone</strong>: no extra room and no reasoning parameters.</li>
+</ul>
+<p>The games also read the service's stop reason. If a reply was cut off by the limit, a story passage is continued with a follow-up request (up to twice), and a data reply (the rulebook referee, memory and state updates) is retried once with a larger limit. If a passage is still cut off, it is trimmed to the last whole sentence and a short note says so. If a model spends its whole limit thinking and writes nothing, the request is retried with more room, and then you get a message pointing to this setting.
+- <strong>Repair imperfect JSON.</strong> Replies from smaller models are cleaned up (stray fences, prose around the JSON, raw line breaks in strings, replies cut off by the token limit) before the game gives up. Character gear returned as a list is accepted too.
+- <strong>Strip markdown from lore</strong> before it is sent to the model (<code>*</code>, <code>**</code>, <code>_</code>, backticks), which saves tokens. Turn it off with <strong>Strip markdown from lore</strong> in the Settings hub. Stored lore is never changed.</p>
 <p>Calls go <strong>directly from your browser</strong> to the service you choose. There is no backend proxy. Local or self-hosted endpoints may need CORS enabled.</p>
 <h3 id="story-options">Story options</h3>
 <ul>

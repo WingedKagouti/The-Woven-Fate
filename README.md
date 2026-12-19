@@ -90,6 +90,16 @@ Strict free tiers (Mistral, Gemini, Groq) reject bursts, and a turn makes severa
 - **Space requests per API target.** Each target has an optional **Min. delay between requests** (ms). Left blank, it defaults to about 1 s for Mistral, Gemini, and Groq, and to 0 for everything else. Enter `0` to switch spacing off, or a higher number if a free tier keeps saying "rate limited".
 - **Retry automatically** on 429, 502, 503, and 504 (up to 4 times, honouring `Retry-After`, otherwise backing off from 1.5 s), and once on 500. A small notice shows while a retry is waiting.
 - **Read Mistral-style error bodies**, so you see the provider's real message.
+
+### Thinking (reasoning) models
+
+Reasoning tokens usually count toward the output limit, so a thinking model can run out of room in the middle of a passage. Each API target has a **Thinking** setting for this:
+
+- **Automatic** (default): reasoning models (Gemini 2.5 and later, o-series, GPT-5, Grok 4, DeepSeek reasoner and R1, Qwen3, and similar names) get extra output room on top of what the passage needs.
+- **Low effort**: asks the service for less reasoning where it supports that (Gemini 2.5 and 3, OpenAI o-series and GPT-5, OpenRouter, Grok 3 mini, gpt-oss on Groq), with a smaller amount of extra room. If the service rejects the setting, the game retries without it and stops sending it for that target until you reload.
+- **Leave alone**: no extra room and no reasoning parameters.
+
+The games also read the service's stop reason. If a reply was cut off by the limit, a story passage is continued with a follow-up request (up to twice), and a data reply (the rulebook referee, memory and state updates) is retried once with a larger limit. If a passage is still cut off, it is trimmed to the last whole sentence and a short note says so. If a model spends its whole limit thinking and writes nothing, the request is retried with more room, and then you get a message pointing to this setting.
 - **Repair imperfect JSON.** Replies from smaller models are cleaned up (stray fences, prose around the JSON, raw line breaks in strings, replies cut off by the token limit) before the game gives up. Character gear returned as a list is accepted too.
 - **Strip markdown from lore** before it is sent to the model (`*`, `**`, `_`, backticks), which saves tokens. Turn it off with **Strip markdown from lore** in the Settings hub. Stored lore is never changed.
 
