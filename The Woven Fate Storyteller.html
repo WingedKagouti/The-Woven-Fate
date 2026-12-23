@@ -216,7 +216,7 @@ const CONTEXT_EVENTS_LIMIT=10, CONTEXT_ACTS_LIMIT=3;
 let SAVE_SIZE_LIMIT_BYTES=50000000; // lowered to 4.8 MB if only localStorage is available
 const BOOK_SUGGEST_ACTS=1, BOOK_SUGGEST_EVENTS=12;
 const AUTOSAVE_ID="autosave", AUTOSAVE_INTERVAL=5;
-const APP_VERSION="v1.5-storyteller";
+const APP_VERSION="v1.6-storyteller";
 
 const API_CONFIG = {
   defaultUrl: "https://api.anthropic.com/v1/messages",
@@ -5920,7 +5920,8 @@ document.addEventListener("click",e=>{
 const ST_STATUSES=["pov","ally","hostile","neutral","unknown","romantic","deceased","other"];
 const ST_STATUS_LABEL={pov:"point of view character"};
 function stStatusLabel(x){ return ST_STATUS_LABEL[x]||x; }
-const ST_CAST_DESC=500, ST_CAST_CTX=3500;
+const ST_CAST_LOOK=300, ST_CAST_PERS=300, ST_CAST_STORY=500, ST_CAST_CTX=3500;
+function stCastParts(c){ return [["Appearance",c.look],["Personality",c.pers],["Story",c.story]].filter(p=>p[1]&&String(p[1]).trim()); }
 function stCast(){ if(!Array.isArray(S.cast)) S.cast=[]; return S.cast; }
 function stCleanCast(arr){
   const seen=new Set(), out=[];
@@ -5930,7 +5931,7 @@ function stCleanCast(arr){
     const uniq=[...new Set(names)].slice(0,6); if(!uniq.length) continue;
     const key=uniq[0].toLowerCase(); if(seen.has(key)) continue; seen.add(key);
     out.push({names:uniq,role:cleanText(String(c.role||""),120).trim(),status:ST_STATUSES.includes(c.status)?c.status:"unknown",
-      present:c.present!==false&&c.present!==0,desc:cleanText(String(c.desc||""),ST_CAST_DESC).trim(),locked:!!c.locked,
+      present:c.present!==false&&c.present!==0,look:cleanText(String(c.look||""),ST_CAST_LOOK).trim(),pers:cleanText(String(c.pers||""),ST_CAST_PERS).trim(),story:cleanText(String(c.story||(!c.look&&!c.pers?c.desc:"")||""),ST_CAST_STORY).trim(),locked:!!c.locked,
       turn:Math.max(0,Math.floor(Number(c.turn))||0)});
     if(out.length>=MAX_CHARS) break;
   }
@@ -5949,13 +5950,13 @@ function stCastContext(extra){
   const rows=[]; let used=0;
   for(const c of pick){
     const aka=c.names.length>1?` (also called ${c.names.slice(1).join(", ")})`:"";
-    const row=`- ${c.names[0]}${aka}: ${[c.role,c.status!=="unknown"?stStatusLabel(c.status):"",c.present?"in the scene":"not in the scene",c.desc].filter(Boolean).join("; ")}`;
+    const row=`- ${c.names[0]}${aka}: ${[c.role,c.status!=="unknown"?stStatusLabel(c.status):"",c.present?"in the scene":"not in the scene"].filter(Boolean).join("; ")}${stCastParts(c).map(p=>`. ${p[0]}: ${p[1]}`).join("")}`;
     if(used+row.length>ST_CAST_CTX) break; rows.push(row); used+=row.length+1;
   }
   return rows.join("\n");
 }
 function stCastLabel(c){
-  return `${c.names[0]}${c.names.length>1?` (also: ${c.names.slice(1).join(", ")})`:""} [${c.role||"role unknown"}; ${c.status}; ${c.present?"present":"away"}${c.locked?"; LOCKED":""}] ${c.desc.slice(0,300)}`;
+  return `${c.names[0]}${c.names.length>1?` (also: ${c.names.slice(1).join(", ")})`:""} [${c.role||"role unknown"}; ${c.status}; ${c.present?"present":"away"}${c.locked?"; LOCKED":""}]${stCastParts(c).map(p=>` ${p[0]}: ${String(p[1]).slice(0,300)}`).join(" |")}`;
 }
 function stCastEvict(cast,recent){
   while(cast.length>MAX_CHARS){
@@ -5982,7 +5983,7 @@ async function stUpdateMemory(opts){
   const lockedC=cast.filter(c=>c.locked).map(c=>c.names[0]);
   const stat=S.lorebook?S.lorebook.entries.map(e=>e.name).join(", "):"none";
   const storyRule=d.storyPinned?`The story summary is LOCKED by the author: do not return a "story" field.`:`"story": the full updated summary of the story so far, at most ${DYN_MAX_STORY} characters, condensing older material to make room for new events. Say what characters did, by name; do not describe who they are.`;
-  const prompt=`You maintain the long-term memory of a story the user directs. Update it from the new passage(s) below. The point-of-view character is ${povRef()}; do not list them under characters.\n\nStory so far:\n${d.story||"(empty)"}\n\nExisting entry names: ${d.entries.map(e=>e.name).join(", ")||"none"}\nLocked entries (written by the author \u2014 never return these): ${locked.join(", ")||"none"}\n\nRelevant existing entries:\n${rel||"none"}\n\nStatic world lore already known (do not duplicate): ${stat}\n\nKnown characters (up to ${MAX_CHARS} are tracked):\n${cast.map(stCastLabel).join("\n")||"none"}\nLocked characters (written by the author \u2014 never return these): ${lockedC.join(", ")||"none"}\n\n${opts.reconcile?"The author edited the passage(s) marked below. Correct any memory that contradicts them.\n\n":""}New passage(s):\n${turns}\n\nReturn ONLY raw JSON: {${d.storyPinned?"":`"story":"...",`}"entries":[{"name":"short unique name","keys":["words that should trigger this entry","..."],"content":"at most ${DYN_MAX_ENTRY} characters","priority":1-10}],"characters":[{"name":"primary name as used in the passages","aka":["other names or titles"],"role":"short, stable: occupation or abilities","status":"ally|hostile|neutral|unknown|romantic|deceased|pov|other","present":true,"desc":"at most ${ST_CAST_DESC} characters: appearance, manner, relationship to ${povRef()}, what they want, current situation","replaces":"earlier name of the same person, only if they were unnamed or named differently before"}]}\n${storyRule}\nEntries: only places, groups, objects, facts, events, promises and threats that are new or changed (priority 1 = always important, 10 = minor). Do NOT write entries about individual characters: who they are belongs in "characters". When a character does something that matters, record the event in the story summary or in the relevant entry, naming them (for example "Mira betrayed the guild at the harbour"), without describing them.\nCharacters: every named person or creature who matters and is not ${povRef()}. Use status "pov" only if the narration has clearly switched to telling the story from that character's point of view. Return only those that are new or changed. "present" means they are in the scene at the end of the passage(s). Leave out anything unchanged.\nInclude only entries and characters that are new or changed.`;
+  const prompt=`You maintain the long-term memory of a story the user directs. Update it from the new passage(s) below. The point-of-view character is ${povRef()}; do not list them under characters.\n\nStory so far:\n${d.story||"(empty)"}\n\nExisting entry names: ${d.entries.map(e=>e.name).join(", ")||"none"}\nLocked entries (written by the author \u2014 never return these): ${locked.join(", ")||"none"}\n\nRelevant existing entries:\n${rel||"none"}\n\nStatic world lore already known (do not duplicate): ${stat}\n\nKnown characters (up to ${MAX_CHARS} are tracked):\n${cast.map(stCastLabel).join("\n")||"none"}\nLocked characters (written by the author \u2014 never return these): ${lockedC.join(", ")||"none"}\n\n${opts.reconcile?"The author edited the passage(s) marked below. Correct any memory that contradicts them.\n\n":""}New passage(s):\n${turns}\n\nReturn ONLY raw JSON: {${d.storyPinned?"":`"story":"...",`}"entries":[{"name":"short unique name","keys":["words that should trigger this entry","..."],"content":"at most ${DYN_MAX_ENTRY} characters","priority":1-10}],"characters":[{"name":"primary name as used in the passages","aka":["other names or titles"],"role":"short, stable: occupation or abilities","status":"ally|hostile|neutral|unknown|romantic|deceased|pov|other","present":true,"appearance":"at most ${ST_CAST_LOOK} characters: what they look like and wear","personality":"at most ${ST_CAST_PERS} characters: manner, temperament, motives","story":"at most ${ST_CAST_STORY} characters: what has happened to or because of them, their relationship to ${povRef()}, current situation","replaces":"earlier name of the same person, only if they were unnamed or named differently before"}]}\n${storyRule}\nEntries: only places, groups, objects, facts, events, promises and threats that are new or changed (priority 1 = always important, 10 = minor). Do NOT write entries about individual characters: who they are belongs in "characters". When a character does something that matters, record the event in the story summary or in the relevant entry, naming them (for example "Mira betrayed the guild at the harbour"), without describing them.\nCharacters: every named person or creature who matters and is not ${povRef()}. Use status "pov" only if the narration has clearly switched to telling the story from that character's point of view. Return only those that are new or changed. "present" means they are in the scene at the end of the passage(s). Leave out anything unchanged. Within a character, give each of appearance, personality and story only when it is new or changed, and use an empty string for any you have no information about yet; empty fields are ignored and the old text is kept. Do not invent an appearance or personality the passages do not support.\nInclude only entries and characters that are new or changed.`;
   let p=null;
   try{ p=parseJSON(await callClaude([{role:"user",content:prompt}],"Respond ONLY with raw JSON, no markdown.",3600),null); }catch(e){}
   if(!p||typeof p!=="object") return {created:0,updated:0,failed:true};
@@ -6020,7 +6021,7 @@ async function stUpdateMemory(opts){
       role:cleanText(String(r.role||(prior&&prior.role)||""),120).trim(),
       status:ST_STATUSES.includes(r.status)?r.status:(prior?prior.status:"unknown"),
       present:r.present===undefined?(prior?prior.present:true):!!r.present,
-      desc:cleanText(String(r.desc||(prior&&prior.desc)||""),ST_CAST_DESC).trim(),locked:false,turn:d.turn};
+      look:cleanText(String(r.appearance||r.look||(prior&&prior.look)||""),ST_CAST_LOOK).trim(),pers:cleanText(String(r.personality||r.pers||(prior&&prior.pers)||""),ST_CAST_PERS).trim(),story:cleanText(String(r.story||r.desc||(prior&&prior.story)||""),ST_CAST_STORY).trim(),locked:false,turn:d.turn};
     if(prior){ cast[idx]=entry; cu++; } else { cast.push(entry); cc++; }
   }
   stCastEvict(cast,recent);
@@ -6045,7 +6046,7 @@ function stCastCard(c,i,b){
       <label style="display:flex;gap:6px;align-items:center">Status <select data-mem="c.status" data-i="${i}" ${dis} style="background:var(--iBg);border:1px solid var(--bdrM);border-radius:4px;color:var(--text);padding:3px 6px">${ST_STATUSES.map(s=>`<option value="${s}"${c.status===s?" selected":""}>${stStatusLabel(s)}</option>`).join("")}</select></label>
       <label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" data-act="stCastPresent" data-i="${i}" ${c.present?"checked":""} ${dis}/> In the scene now</label>
     </div>
-    ${fl(`Description (${c.desc.length}/${ST_CAST_DESC}): appearance, manner, relationship, goals, situation`)}<textarea data-mem="c.desc" data-i="${i}" rows="4" maxlength="${ST_CAST_DESC}" ${dis} style="width:100%;resize:vertical;font-size:12px">${escapeHtml(c.desc)}</textarea>
+    ${[["look","Appearance","what they look like and wear",ST_CAST_LOOK,2],["pers","Personality","manner, temperament, motives",ST_CAST_PERS,2],["story","Story / events","what has happened to or because of them, relationship, current situation",ST_CAST_STORY,3]].map(([k,t,h,mx,rw])=>`${fl(`${t} (${c[k].length}/${mx}): ${h}. Leave empty if not yet known.`)}<textarea data-mem="c.${k}" data-i="${i}" rows="${rw}" maxlength="${mx}" ${dis} style="width:100%;resize:vertical;font-size:12px">${escapeHtml(c[k])}</textarea>`).join("")}
   </div>`:"";
   return `<div style="border:1px solid var(--bdr);border-radius:5px;padding:6px 8px">${head}${body}</div>`;
 }
@@ -6066,7 +6067,9 @@ stMemInput=function(el){
   else if(k==="c.aka") c.names=[c.names[0],...[...new Set(el.value.split(",").map(x=>cleanText(x,80).trim()).filter(x=>x&&x.toLowerCase()!==c.names[0].toLowerCase()))].slice(0,5)];
   else if(k==="c.role") c.role=cleanText(el.value,120);
   else if(k==="c.status"){ if(ST_STATUSES.includes(el.value)) c.status=el.value; }
-  else if(k==="c.desc") c.desc=cleanText(el.value,ST_CAST_DESC);
+  else if(k==="c.look") c.look=cleanText(el.value,ST_CAST_LOOK);
+  else if(k==="c.pers") c.pers=cleanText(el.value,ST_CAST_PERS);
+  else if(k==="c.story") c.story=cleanText(el.value,ST_CAST_STORY);
   else return;
   if(S.snap) S.snap.memDirty=true;
   stPersistSoon();
@@ -6076,7 +6079,7 @@ function stMemToChar(i){
   const cast=stCast();
   if(cast.length>=MAX_CHARS){ S.memMsg=`The Characters list is full (${MAX_CHARS}). Remove one first.`; updateMemModal(); return; }
   const names=[...new Set([e.name,...(e.keys||[])])].map(x=>cleanText(x,80).trim()).filter(Boolean).slice(0,6);
-  cast.push({names,role:"",status:"unknown",present:false,desc:cleanText(e.content,ST_CAST_DESC).trim(),locked:!!e.pinned,turn:d.turn});
+  cast.push({names,role:"",status:"unknown",present:false,look:"",pers:"",story:cleanText(e.content,ST_CAST_STORY).trim(),locked:!!e.pinned,turn:d.turn});
   d.entries.splice(i,1); S.memExp={}; S.castExp={[cast.length-1]:true};
   S.memMsg=`Moved "${e.name}" to Characters.`;
   if(S.snap) S.snap.memDirty=true;
@@ -6094,7 +6097,7 @@ document.addEventListener("DOMContentLoaded",function(){
       case "stCastLock": if(cast[i]){ cast[i].locked=!cast[i].locked; if(S.snap) S.snap.memDirty=true; updateMemModal(); persistSession(); } break;
       case "stCastPresent": if(cast[i]){ cast[i].present=!!el.checked; if(S.snap) S.snap.memDirty=true; persistSession(); } break;
       case "stCastDel": if(cast[i]){ cast.splice(i,1); S.castExp={}; if(S.snap) S.snap.memDirty=true; updateMemModal(); persistSession(); } break;
-      case "stCastAdd": if(cast.length<MAX_CHARS){ cast.push({names:["New character"],role:"",status:"unknown",present:false,desc:"",locked:true,turn:S.dynLore.turn||0}); S.castExp={[cast.length-1]:true}; if(S.snap) S.snap.memDirty=true; updateMemModal(); persistSession(); } break;
+      case "stCastAdd": if(cast.length<MAX_CHARS){ cast.push({names:["New character"],role:"",status:"unknown",present:false,look:"",pers:"",story:"",locked:true,turn:S.dynLore.turn||0}); S.castExp={[cast.length-1]:true}; if(S.snap) S.snap.memDirty=true; updateMemModal(); persistSession(); } break;
       case "stMemToChar": stMemToChar(i); break;
     }
   });
